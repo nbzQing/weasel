@@ -43,7 +43,7 @@ jobs:
     env:
       boost_version: 1.84.0
       BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
-      SDKVER: 10.0.19041.0
+      SDKVER: 10.0.22621.0
     strategy:
       matrix:
         variant: [msbuild, xmake]

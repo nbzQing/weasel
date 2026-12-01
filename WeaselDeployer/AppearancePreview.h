@@ -8,6 +8,8 @@
 #include <cwchar>
 #include <string>
 #include <vector>
+#include <optional>
+#include <WeaselUserSettings.h>
 #include "SettingsPerformance.h"
 #include "AppearancePreviewText.h"
 
@@ -22,6 +24,7 @@ struct AppearancePreview {
   COLORREF page_background = ::GetSysColor(COLOR_BTNFACE);
   UINT dpi = 96;
   bool acrylic = true;
+  std::optional<AcrylicMaterialSettings> material;
   bool dark = false;
   bool horizontal = false;
   bool fullscreen = false;
@@ -378,13 +381,16 @@ inline bool DrawAppearancePreview(HDC dc,
                pixels(5));
     canvas.DrawPath(&shadow, &shadow_path);
   }
-  SolidBrush background(
-      PreviewColor(style.custom_palette ? custom_rgb(0) : style.background,
-                   style.custom_palette ? custom_alpha(0)
-                   : style.acrylic      ? 176
-                                        : 255));
+  const BYTE background_alpha = style.custom_palette ? custom_alpha(0) : 255;
+  const BYTE tint_alpha = style.acrylic && style.material
+                              ? style.material->TintAlpha(background_alpha)
+                          : style.acrylic && !style.custom_palette
+                              ? 176
+                              : background_alpha;
+  SolidBrush background(PreviewColor(
+      style.custom_palette ? custom_rgb(0) : style.background, tint_alpha));
   canvas.FillPath(&background, &outline);
-  if (style.acrylic && !style.custom_palette) {
+  if (style.acrylic && !style.custom_palette && !style.material) {
     // A soft directional veil gives the translucent panel a clearer frosted
     // glass appearance while keeping the configured colors recognizable.
     LinearGradientBrush frost(

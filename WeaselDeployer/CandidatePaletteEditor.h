@@ -945,8 +945,8 @@ class CandidatePaletteEditor {
   int warning_role_ = -1;
   bool warning_shown_ = false;
   std::wstring pager_warning_text_;
-  bool dark_ = false, syncing_ = false, picking_ = false,
-       updating_alpha_number_ = false;
+  bool dark_ = false, syncing_ = false, picking_ = false;
+  int updating_edit_id_ = 0;
   HWND screen_overlay_ = nullptr;
   std::optional<uint32_t> pending_pick_;
   std::optional<uint32_t> pick_preview_;
@@ -1638,7 +1638,7 @@ class CandidatePaletteEditor {
            : channel == 0 && model_ != settings_color::Model::Cmyk ? 360
                                                                    : 100;
   }
-  void SetValue(uint32_t value) {
+  void SetValue(uint32_t value, int edited_id = 0) {
     if (staged_preview_)
       return;
     if (Value() == value)
@@ -1648,9 +1648,12 @@ class CandidatePaletteEditor {
         draft_.colors[Slot()] != saved_colors_[Slot()] ||
         (NameAffects(Slot()) && draft_.name != saved_name_);
     draft_.edited[Slot()][role_] = value != saved_colors_[Slot()][role_];
+    const int previous_edit_id = updating_edit_id_;
+    updating_edit_id_ = edited_id;
     Refresh();
     if (changed_)
       changed_(Slot());
+    updating_edit_id_ = previous_edit_id;
   }
   void Refresh() {
     if (!window_ || !list_)
@@ -1666,7 +1669,7 @@ class CandidatePaletteEditor {
       ::InvalidateRect(::GetDlgItem(window_, kCategory + i), nullptr, FALSE);
     ::SendMessageW(list_, LB_SETCURSEL, CurrentRoleRow(), 0);
     ::InvalidateRect(list_, nullptr, FALSE);
-    ::SetWindowTextW(::GetDlgItem(window_, kCode), Hex(Value()).c_str());
+    SyncEditText(kCode, Hex(Value()));
     const auto channels = settings_color::Values(Rgb(Value()), model_);
     const wchar_t* labels[][4] = {{L"", L"", L"", L""},
                                   {L"红色", L"绿色", L"蓝色", L""},
@@ -1715,19 +1718,15 @@ class CandidatePaletteEditor {
                        labels[static_cast<int>(model_)][i]);
       ::SetWindowTextW(::GetDlgItem(window_, kChannelLetter + i),
                        letters[static_cast<int>(model_)][i]);
-      ::SetWindowTextW(::GetDlgItem(window_, kChannelNumber + i),
-                       std::to_wstring(int(std::lround(channels[i]))).c_str());
+      SyncEditText(kChannelNumber + i,
+                   std::to_wstring(int(std::lround(channels[i]))));
       ::InvalidateRect(::GetDlgItem(window_, kChannelSlider + i), nullptr,
                        FALSE);
     }
     if (repaint_exposed_rows)
       ::RedrawWindow(window_, &exposed_rows, nullptr,
                      RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
-    if (!updating_alpha_number_)
-      ::SetWindowTextW(
-          ::GetDlgItem(window_, kAlphaNumber),
-          std::to_wstring(int(std::lround((Value() & 255) * 100.0 / 255)))
-              .c_str());
+    SyncEditText(kAlphaNumber, AlphaText());
     ::InvalidateRect(::GetDlgItem(window_, kAlphaSlider), nullptr, FALSE);
     ::InvalidateRect(::GetDlgItem(window_, kSwatch), nullptr, FALSE);
     if (picker_visible() && !updating_from_picker_) {
@@ -1746,9 +1745,22 @@ class CandidatePaletteEditor {
     }
     syncing_ = false;
   }
-  void UpdateComponents() {
-    if (syncing_)
+  void SyncEditText(int id, const std::wstring& text) {
+    if (id == updating_edit_id_)
       return;
+    const HWND edit = ::GetDlgItem(window_, id);
+    if (Text(edit) != text)
+      ::SetWindowTextW(edit, text.c_str());
+  }
+  void RestoreEditText(int id, const std::wstring& text) {
+    syncing_ = true;
+    SyncEditText(id, text);
+    syncing_ = false;
+  }
+  std::wstring AlphaText() const {
+    return std::to_wstring(int(std::lround((Value() & 255) * 100.0 / 255)));
+  }
+  void UpdateComponents(int edited_channel) {
     std::array<double, 4> values{};
     for (int i = 0; i < Count(); ++i) {
       const auto parsed = settings_color::Number(
@@ -1760,8 +1772,11 @@ class CandidatePaletteEditor {
     const auto color = settings_color::FromValues(model_, values);
     if (!color)
       return;
+    // Refresh the preview and the other controls without resetting the caret
+    // in the numeric field that triggered this update.
     SetValue((uint32_t(color->r) << 24) | (uint32_t(color->g) << 16) |
-             (uint32_t(color->b) << 8) | (Value() & 255));
+                 (uint32_t(color->b) << 8) | (Value() & 255),
+             kChannelNumber + edited_channel);
   }
   void UpdateSlider(HWND slider, int x) {
     RECT bounds{};
@@ -2363,34 +2378,39 @@ class CandidatePaletteEditor {
     if (id == kCode && notification == EN_CHANGE && !syncing_) {
       auto parsed = Parse(Text(::GetDlgItem(window_, kCode)), Value());
       if (parsed)
-        SetValue(*parsed);
+        SetValue(*parsed, id);
       return;
     }
-    if (id >= kChannelNumber && id < kChannelNumber + 4 &&
-        notification == EN_CHANGE && !syncing_) {
-      UpdateComponents();
+    if (id == kCode && notification == EN_KILLFOCUS && !syncing_) {
+      RestoreEditText(id, Hex(Value()));
       return;
+    }
+    if (id >= kChannelNumber && id < kChannelNumber + Count() && !syncing_) {
+      const int channel = id - kChannelNumber;
+      if (notification == EN_CHANGE) {
+        UpdateComponents(channel);
+        return;
+      }
+      if (notification == EN_KILLFOCUS) {
+        const auto channels = settings_color::Values(Rgb(Value()), model_);
+        RestoreEditText(id,
+                        std::to_wstring(int(std::lround(channels[channel]))));
+        return;
+      }
     }
     if (id == kAlphaNumber && notification == EN_CHANGE && !syncing_) {
       const auto percent =
           settings_color::Number(Text(::GetDlgItem(window_, kAlphaNumber)));
       if (percent && *percent >= 0 && *percent <= 100 &&
           std::floor(*percent) == *percent) {
-        updating_alpha_number_ = true;
         const auto alpha =
             static_cast<uint32_t>(std::lround(*percent * 255.0 / 100.0));
-        SetValue((Value() & 0xffffff00u) | alpha);
-        updating_alpha_number_ = false;
+        SetValue((Value() & 0xffffff00u) | alpha, id);
       }
       return;
     }
-    if (id == kAlphaNumber && notification == EN_KILLFOCUS) {
-      syncing_ = true;
-      ::SetWindowTextW(
-          ::GetDlgItem(window_, kAlphaNumber),
-          std::to_wstring(int(std::lround((Value() & 255) * 100.0 / 255)))
-              .c_str());
-      syncing_ = false;
+    if (id == kAlphaNumber && notification == EN_KILLFOCUS && !syncing_) {
+      RestoreEditText(id, AlphaText());
       return;
     }
     if (id == kReset && notification == BN_CLICKED) {

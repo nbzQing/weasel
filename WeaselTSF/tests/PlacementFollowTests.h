@@ -1,354 +1,341 @@
-// Both production placement callbacks run against a deterministic host. The
-// witness represents composition END, deliberately offset from START in X.
-inline DWORD placementTestNow = 1000;
-inline DWORD PlacementTestTick() {
-  return placementTestNow;
+// Host and window operations are controlled here. The TSF coordinate reader
+// and candidate/IPC forwarding are extracted from the production code.
+#include "../../include/CandidateFirstPosition.h"
+
+namespace composition_placement {
+
+static const HWND kDocument = reinterpret_cast<HWND>(1);
+static const HWND kDocumentCaret = reinterpret_cast<HWND>(2);
+static const HWND kOtherCaret = reinterpret_cast<HWND>(3);
+static RECT documentWindow{100, 200, 700, 680};
+static HWND caretWindow = kDocumentCaret;
+static int dpiMultiplier = 1;
+static BOOL FixtureWindowRect(HWND, RECT* rc) {
+  *rc = documentWindow;
+  return TRUE;
+}
+static BOOL FixturePhysicalPoint(HWND, POINT* point) {
+  point->x *= dpiMultiplier;
+  point->y *= dpiMultiplier;
+  return TRUE;
+}
+static BOOL FixtureIsChild(HWND parent, HWND child) {
+  return parent == kDocument && child == kDocumentCaret;
+}
+static DWORD FixtureWindowThread(HWND, LPDWORD) {
+  return 42;
+}
+static BOOL FixtureGuiThread(DWORD thread, GUITHREADINFO* info) {
+  if (thread != 42)
+    return FALSE;
+  info->hwndFocus = kDocumentCaret;
+  info->hwndCaret = caretWindow;
+  info->rcCaret = {20, 30, 22, 56};
+  return TRUE;
+}
+static BOOL FixtureClientToScreen(HWND, POINT* point) {
+  point->x += documentWindow.left;
+  point->y += documentWindow.top;
+  return TRUE;
 }
 
-namespace placement_follow {
+constexpr DWORD TF_ES_READ = 2;
+constexpr DWORD TF_DEFAULT_SELECTION = 0;
+constexpr int IID_ITfInsertAtSelection = 1;
+constexpr int TF_ANCHOR_START = 0;
 
-struct Witness {
-  RECT rect = {};
-  HWND focus = reinterpret_cast<HWND>(1);
-  HWND root = reinterpret_cast<HWND>(2);
-  bool available = true;
+struct ITfInsertAtSelection : RefCounted {};
+struct Range : RefCounted {
+  bool atStart = false;
+  HRESULT Collapse(TfEditCookie, int anchor) {
+    atStart = anchor == TF_ANCHOR_START;
+    return S_OK;
+  }
 };
-inline Witness witness;
-bool R21ReadMsaaCaret(HWND, RECT& rect, HWND& focus, HWND& root) {
-  rect = witness.rect;
-  focus = witness.focus;
-  root = witness.root;
-  return witness.available;
-}
+using ITfRange = Range;
+
+struct TF_SELECTION {
+  Range* range;
+};
+struct ITfContextView : RefCounted {
+  RECT extent = {};
+  HRESULT result = S_OK;
+  RECT documentExtent = {};
+  HRESULT GetScreenExt(RECT* screen) {
+    *screen = documentExtent;
+    return S_OK;
+  }
+  HRESULT GetWnd(HWND* window) {
+    *window = kDocument;
+    return S_OK;
+  }
+  Range* readRange = nullptr;
+  HRESULT GetTextExt(TfEditCookie, Range* range, RECT* rect, BOOL* clipped) {
+    *rect = extent;
+    *clipped = FALSE;
+    readRange = range;
+    return result;
+  }
+};
+struct ITfComposition : RefCounted {
+  com_ptr<Range> range = new Range;
+  HRESULT GetRange(Range** result) {
+    *result = range;
+    (*result)->AddRef();
+    return S_OK;
+  }
+};
+
+class CEditSession;
+struct ITfContext : RefCounted {
+  com_ptr<Range> selectionRange = new Range;
+  com_ptr<ITfContextView> view = new ITfContextView;
+  DWORD requestFlags = 0;
+  HRESULT QueryInterface(int, void** object) {
+    auto* insertAtSelection = new ITfInsertAtSelection;
+    insertAtSelection->AddRef();
+    *object = insertAtSelection;
+    return S_OK;
+  }
+  HRESULT GetSelection(TfEditCookie,
+                       DWORD,
+                       ULONG,
+                       TF_SELECTION* selection,
+                       ULONG* count) {
+    *count = selectionRange ? 1 : 0;
+    selection->range = selectionRange;
+    if (selection->range)
+      selection->range->AddRef();
+    return S_OK;
+  }
+  HRESULT GetActiveView(ITfContextView** result) {
+    *result = view;
+    (*result)->AddRef();
+    return S_OK;
+  }
+  HRESULT RequestEditSession(DWORD,
+                             CEditSession* session,
+                             DWORD flags,
+                             HRESULT* result);
+};
+
 struct PositionSink {
-  RECT output = {};
-  bool trustedAnchor = false;
-  void UpdateInputPosition(const RECT& rect, bool trusted = false) {
-    output = rect;
-    trustedAnchor = trusted;
+  RECT last = {};
+  int updates = 0;
+  bool fromComposition = false;
+  bool firstFrameConflict = false;
+  void UpdateInputPosition(const RECT& rc,
+                           bool currentComposition = false,
+                           bool conflict = false) {
+    firstFrameConflict = conflict;
+    last = rc;
+    fromComposition = currentComposition;
+    ++updates;
   }
 };
-struct WeaselTSF {
-#include "obj/placement-state.inc"
-  HWND _r19ProbeViewHwnd = nullptr;
-  BOOL _fCUASWorkaroundTested = TRUE;
-  BOOL _fCUASWorkaroundEnabled = FALSE;
+struct Candidate : PositionSink, RefCounted {
+  struct {
+    bool enhanced_position = false;
+  } settings;
+  bool needsPosition = false;
+  auto& style() { return settings; }
+  bool NeedsCompositionPosition() const { return needsPosition; }
+};
+struct WeaselTSF : RefCounted {
+  com_ptr<ITfComposition> _pComposition;
+  com_ptr<ITfContextView> _compositionStartView;
+  RECT _compositionStartExtent{};
+  com_ptr<Candidate> _cand = new Candidate;
+  const DWORD _tfClientId = 1;
+  BOOL _fCUASWorkaroundTested = FALSE;
   PositionSink m_client;
-  PositionSink candidate;
-  PositionSink* _cand = &candidate;
-  bool composing = true;
-  bool deferred = false;
-  bool pending = false;
-  RECT hostNormal = {};
-  BOOL _IsComposing() { return composing; }
-  void _R21ResetPlacementFollow();
-  void _R21PlacementFollowTick(com_ptr<ITfContext> context);
-  void _SetCompositionPosition(const RECT& rect, bool trusted = false);
-  void _UpdateCompositionWindow(com_ptr<ITfContext>) {
-    if (deferred)
-      pending = true;
-    else
-      _SetCompositionPosition(hostNormal);
+  bool _IsCurrentComposition(ITfComposition* rc) { return _pComposition == rc; }
+  bool _IsComposing() { return _pComposition != nullptr; }
+  BOOL _UpdateCompositionWindow(com_ptr<ITfContext> context);
+  void _SetCompositionPosition(const RECT& rc,
+                               bool fromComposition,
+                               bool firstFrameConflict);
+  bool _NeedsCompositionPosition() const;
+};
+class CEditSession : public RefCounted {
+ public:
+  CEditSession(com_ptr<WeaselTSF> service, com_ptr<ITfContext> context)
+      : _pTextService(service), _pContext(context) {
+    refs = 1;
   }
-  void Drain() {
-    if (pending) {
-      pending = false;
-      _SetCompositionPosition(hostNormal);
-    }
-  }
+  virtual HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie) = 0;
+
+ protected:
+  com_ptr<WeaselTSF> _pTextService;
+  com_ptr<ITfContext> _pContext;
 };
 
-// Redirect only the clock call in the extracted routines. Real Windows/ATL
-// types and production geometry, guards, and state transitions are unchanged.
-#define GetTickCount PlacementTestTick
+HRESULT ITfContext::RequestEditSession(DWORD,
+                                       CEditSession* session,
+                                       DWORD flags,
+                                       HRESULT* result) {
+  requestFlags = flags;
+  *result = session->DoEditSession(1);
+  return S_OK;
+}
+
+#define GetWindowRect composition_placement::FixtureWindowRect
+#define LogicalToPhysicalPointForPerMonitorDPI \
+  composition_placement::FixturePhysicalPoint
+#define IsChild composition_placement::FixtureIsChild
+#define GetWindowThreadProcessId composition_placement::FixtureWindowThread
+#define GetGUIThreadInfo composition_placement::FixtureGuiThread
+#define ClientToScreen composition_placement::FixtureClientToScreen
 #include "obj/placement-under-test.inc"
-#undef GetTickCount
-
-struct Fixture {
-  WeaselTSF service;
-  com_ptr<ITfContext> context = new ITfContext;
-  Fixture() {
-    placementTestNow = 1000;
-    witness = {};
-    witness.rect = {2649, 1217, 2650, 1248};
-    service._R21ResetPlacementFollow();
-    placementTestNow += 100;
-    service.hostNormal = {2556, 1217, 2556, 1248};
-    service._r20CompositionStartLastRect = service.hostNormal;
-    service._r20CompositionEndLastRect = {2651, 1217, 2651, 1248};
-    service._r20CompositionStartHasRect = true;
-    service._r20CompositionEndHasRect = true;
-    service._SetCompositionPosition(service.hostNormal);
-    ++service._r20SamplesCompleted;
-    Tick();
-    Expect(2556, 1217);
-  }
-  void Tick() { service._R21PlacementFollowTick(context); }
-  void Settle() {
-    Tick();
-    placementTestNow += 100;
-    Tick();
-    service.Drain();
-    Tick();
-  }
-  void Expect(LONG x, LONG y) {
-    const auto& output = service._r21LastOutputPosition;
-    Check(output.left == x && output.top == y,
-          "candidate anchor did not follow expected physical START");
-    Check(R21SameRect(output, service.m_client.output) &&
-              R21SameRect(output, service.candidate.output),
-          "client and candidate received different anchors");
-    Check(output.bottom - output.top ==
-              service.hostNormal.bottom - service.hostNormal.top,
-          "translation changed the current TSF preedit height");
-  }
-  void Scroll(LONG dx, LONG dy) {
-    witness.rect = R21TranslateRect(witness.rect, dx, dy);
-    Settle();
-  }
-  void SourceMove(LONG dx, LONG dy) {
-    service.hostNormal = R21TranslateRect(service.hostNormal, dx, dy);
-    service._r20CompositionStartLastRect = service.hostNormal;
-    service._r20CompositionEndLastRect =
-        R21TranslateRect(service._r20CompositionEndLastRect, dx, dy);
-    ++service._r20SamplesCompleted;
-  }
-  // 0: normal first; 1: pair first, synchronous query; 2: deferred normal.
-  void Move(LONG dx, LONG dy, int order) {
-    witness.rect = R21TranslateRect(witness.rect, dx, dy);
-    SourceMove(dx, dy);
-    service.deferred = order == 2;
-    if (order == 0)
-      service._SetCompositionPosition(service.hostNormal);
-    Settle();
-  }
-};
+#undef GetWindowRect
+#undef LogicalToPhysicalPointForPerMonitorDPI
+#undef IsChild
+#undef GetWindowThreadProcessId
+#undef GetGUIThreadInfo
+#undef ClientToScreen
 
 void Run() {
-  {
-    Fixture f;
-    f.service._SetCompositionPosition(f.service.hostNormal, true);
-    Check(f.service.candidate.trustedAnchor,
-          "confirmed caret did not reach the candidate window");
-    f.Scroll(0, -270);
-    f.service._SetCompositionPosition(f.service.hostNormal, true);
-    Check(!f.service.candidate.trustedAnchor,
-          "viewport-corrected anchor was incorrectly marked trusted");
-  }
-  std::cout << "PASS: trusted caret bypasses only uncorrected placement\n";
+  com_ptr<WeaselTSF> service = new WeaselTSF;
+  com_ptr<ITfContext> context = new ITfContext;
+  service->_pComposition = new ITfComposition;
 
-  for (int order = 0; order < 3; ++order) {
-    Fixture f;
-    f.Scroll(0, -270);
-    f.Expect(2556, 947);
-    // The captured Code session ended with START 858, MSAA 588 and the
-    // correction wrongly zeroed. Root and text-source updates were
-    // asynchronous.
-    f.Move(-76, -359, order);
-    f.Expect(2480, 588);
-    Check(f.service._r21CorrectionY == -270 && f.service._r21GuardResets == 0,
-          "window movement discarded the captured -270 viewport correction");
-    f.Move(76, 359, order);
-    f.Expect(2556, 947);
-    f.Scroll(0, 270);
-    f.Expect(2556, 1217);
-  }
-  std::cout << "PASS: captured scroll/move/reverse in all callback orders\n";
+  auto checkPosition = [&](const RECT& expected, int updates) {
+    Check(service->m_client.updates == updates &&
+              service->_cand->updates == updates &&
+              EqualRect(&service->m_client.last, &expected) &&
+              EqualRect(&service->_cand->last, &expected),
+          "the TSF rectangle did not reach both native placement consumers");
+  };
 
-  for (int order = 0; order < 3; ++order) {
-    Fixture f;
-    f.Scroll(0, -270);
-    struct Frame {
-      RECT start;
-      RECT end;
-      RECT caret;
-    };
-    // Read-only capture 2026-09-12, 22211..22700 ms, then stable 34180 ms.
-    // Keep independently rounded edges and asynchronous updates verbatim.
-    const Frame frames[] = {
-        {{2556, 1217, 2556, 1248},
-         {2651, 1217, 2651, 1248},
-         {2649, 927, 2650, 957}},
-        {{2556, 1197, 2556, 1227},
-         {2651, 1197, 2651, 1227},
-         {2646, 906, 2647, 936}},
-        {{2553, 1176, 2553, 1206},
-         {2648, 1176, 2648, 1206},
-         {2642, 890, 2643, 921}},
-        {{2549, 1155, 2549, 1185},
-         {2643, 1155, 2643, 1185},
-         {2640, 870, 2641, 900}},
-        {{2544, 1131, 2544, 1161},
-         {2639, 1131, 2639, 1161},
-         {2637, 861, 2638, 891}},
-        {{2544, 1131, 2544, 1161},
-         {2639, 1131, 2639, 1161},
-         {2636, 855, 2637, 885}},
-        {{2543, 1125, 2543, 1155},
-         {2637, 1125, 2637, 1155},
-         {2636, 851, 2637, 882}},
-        {{2543, 1121, 2543, 1152},
-         {2637, 1121, 2637, 1152},
-         {2634, 848, 2635, 879}},
-        {{2541, 1116, 2541, 1146},
-         {2636, 1116, 2636, 1146},
-         {2634, 845, 2635, 876}},
-        {{2541, 1113, 2541, 1143},
-         {2636, 1113, 2636, 1143},
-         {2634, 839, 2635, 870}},
-        {{2538, 1107, 2538, 1137},
-         {2633, 1107, 2633, 1137},
-         {2631, 836, 2632, 867}},
-        {{2538, 1103, 2538, 1134},
-         {2633, 1103, 2633, 1134},
-         {2631, 833, 2632, 864}},
-        {{2480, 858, 2480, 888},
-         {2574, 858, 2574, 888},
-         {2573, 588, 2574, 618}},
-    };
-    for (const auto& frame : frames) {
-      witness.rect = frame.caret;
-      f.service.hostNormal = frame.start;
-      f.service._r20CompositionStartLastRect = frame.start;
-      f.service._r20CompositionEndLastRect = frame.end;
-      ++f.service._r20SamplesCompleted;
-      f.service.deferred = order == 2;
-      if (order == 0)
-        f.service._SetCompositionPosition(frame.start);
-      f.Settle();
-      f.Expect(frame.caret.left - 93, frame.caret.top);
-    }
-    Check(f.service._r21CorrectionY == -270 && f.service._r21GuardResets == 0,
-          "one-pixel TSF rounding discarded the captured viewport correction");
-  }
-  std::cout << "PASS: recorded rounded rectangles in all callback orders\n";
+  context->view->extent = {-1234, 310, -1210, 336};
+  Check(service->_UpdateCompositionWindow(context) &&
+            context->requestFlags == (TF_ES_READ | TF_ES_ASYNCDONTCARE) &&
+            context->view->readRange == service->_pComposition->range &&
+            service->_pComposition->range->atStart,
+        "placement must read the composition start in a native read session");
+  checkPosition(context->view->extent, 1);
+  Check(service->_cand->fromComposition,
+        "a current composition extent must be tagged for first show");
 
-  for (LONG scroll : {-270L, 270L, 0L}) {
-    for (int order = 0; order < 3; ++order) {
-      Fixture f;
-      f.Scroll(0, scroll);
-      for (int i = 0; i < 20; ++i) {
-        f.Move(5, -7, order);
-        f.Expect(2556 + 5 * (i + 1), 1217 + scroll - 7 * (i + 1));
-      }
-      f.Move(-100, 140, order);
-      f.Expect(2556, 1217 + scroll);
-      Check(
-          f.service._r21CorrectionY == scroll && f.service._r21CorrectionX == 0,
-          "repeated movement accumulated a displacement");
-    }
-  }
-  std::cout
-      << "PASS: both scroll directions and plain repeated window movement\n";
+  service->_cand->style().enhanced_position = true;
+  service->_UpdateCompositionWindow(context);
+  checkPosition({120, 230, 122, 256}, 2);
+  context->view->extent = {435, 430, 465, 456};
+  service->_UpdateCompositionWindow(context);
+  checkPosition(context->view->extent, 3);
 
-  for (int order = 0; order < 3; ++order) {
-    Fixture f;
-    f.Scroll(-40, -270);
-    f.Expect(2516, 947);
-    // The TSF source finally incorporates scroll; the actual caret stays put.
-    f.SourceMove(-40, -270);
-    f.service.deferred = order == 2;
-    if (order == 0)
-      f.service._SetCompositionPosition(f.service.hostNormal);
-    f.Settle();
-    f.Expect(2516, 947);
-    Check(!f.service._r21CorrectionActive,
-          "fresh TSF anchor was translated a second time");
-    f.Move(12, 18, order);
-    f.Expect(2528, 965);
-  }
-  std::cout << "PASS: TSF viewport catch-up removes redundant correction\n";
+  com_ptr<CGetTextExtentEditSession> stale;
+  stale.Attach(new CGetTextExtentEditSession(service, context, context->view,
+                                             service->_pComposition, false));
+  service->_pComposition.Release();
+  stale->DoEditSession(1);
+  checkPosition(context->view->extent, 3);
+  service->_UpdateCompositionWindow(context);
+  Check(context->view->readRange == context->selectionRange,
+        "placement after composition ends must use the selection");
+  checkPosition(context->view->extent, 4);
+  Check(!service->_cand->fromComposition,
+        "an idle selection position must not unlock a new composition");
 
-  for (bool witnessFirst : {false, true}) {
-    Fixture f;
-    f.Scroll(0, -270);
-    // Stagger witness and TSF by one observation; never require simultaneous
-    // root/source deltas, which the captured trace shows are not synchronous.
-    if (witnessFirst) {
-      f.Scroll(-10, -20);
-      f.SourceMove(-10, -20);
-    } else {
-      f.SourceMove(-10, -20);
-      f.Settle();
-      f.Scroll(-10, -20);
-    }
-    f.Settle();
-    f.Expect(2546, 927);
-    Check(f.service._r21CorrectionY == -270,
-          "asynchronous geometry left a residual gap");
-  }
-  std::cout << "PASS: asynchronous source and accessibility updates converge\n";
+  context->view->extent = {0, 0, 0, 0};
+  service->_UpdateCompositionWindow(context);
+  checkPosition({435, 430, 465, 456}, 4);
 
-  {
-    Fixture f;
-    f.Scroll(0, -270);
-    f.service._r21LastTextActivityTick = placementTestNow;
-    witness.rect = R21TranslateRect(witness.rect, 19, 0);
-    f.Tick();
-    f.Expect(2556, 947);
-    // END catches up with typing; it must rebase the caret witness without
-    // moving START or throwing away the established viewport correction.
-    f.service._r20CompositionEndLastRect =
-        R21TranslateRect(f.service._r20CompositionEndLastRect, 19, 0);
-    ++f.service._r20SamplesCompleted;
-    f.Settle();
-    f.Expect(2556, 947);
-    f.Move(8, 16, 2);
-    f.Expect(2564, 963);
-  }
-  std::cout
-      << "PASS: typing gate and END-only change retain the START anchor\n";
+  service->_fCUASWorkaroundTested = FALSE;
+  context->view->extent = {435, 430, 435, 430};
+  service->_UpdateCompositionWindow(context);
+  Check(service->_fCUASWorkaroundTested,
+        "the CUAS first-rectangle check must still run");
+  checkPosition({435, 430, 465, 456}, 4);
+  service->_UpdateCompositionWindow(context);
+  checkPosition(context->view->extent, 5);
 
-  for (int guard = 0; guard < 5; ++guard) {
-    Fixture f;
-    f.Scroll(0, -270);
-    f.SourceMove(0, -20);
-    if (guard == 0)
-      witness.available = false;
-    if (guard == 1)
-      witness.focus = reinterpret_cast<HWND>(3);
-    if (guard == 2)
-      witness.root = reinterpret_cast<HWND>(4);
-    if (guard == 3)
-      f.service._r21LastTextActivityTick = placementTestNow;
-    if (guard == 4)
-      f.service.hostNormal.right += 3;
-    f.service._SetCompositionPosition(f.service.hostNormal);
-    f.Expect(2556, 1197);
-    Check(!f.service._r21CorrectionActive && !f.service._r21HaveMsaaBaseline &&
-              f.service._r21GuardResets == 1,
-          "normal-path guard retained an untrusted witness");
-  }
-  std::cout
-      << "PASS: normal callback rejects missing/foreign/typing/shape witness\n";
+  service->_pComposition = new ITfComposition;
+  service->_cand->needsPosition = true;
+  documentWindow = {989, 320, 3837, 1982};
+  context->view->documentExtent = {989, 541, 3837, 1982};
+  context->view->extent = {1560, 472, 3759, 521};
+  service->_UpdateCompositionWindow(context);
+  Check(service->m_client.updates == 5 && service->_cand->updates == 5,
+        "the recorded worksheet extent must wait for the layout");
+  context->view->documentExtent = {950, 744, 1053, 773};
+  context->view->extent = {1601, 1240, 1756, 1290};
+  service->_UpdateCompositionWindow(context);
+  checkPosition(context->view->extent, 6);
 
-  {
-    Fixture f;
-    f.Scroll(0, -270);
-    f.SourceMove(0, -20);
-    f.service._r20CompositionEndLastRect.right += 3;
-    f.Settle();
-    f.Expect(2556, 1197);
-    Check(!f.service._r21CorrectionActive,
-          "non-rigid TSF pair retained a stale correction");
-  }
-  {
-    Fixture f;
-    f.Scroll(0, -270);
-    f.service._r20CompositionEndLastTextExtHr = E_FAIL;
-    witness.rect = R21TranslateRect(witness.rect, 20, 20);
-    f.Settle();
-    f.Expect(2556, 947);
-    f.service.composing = false;
-    f.SourceMove(0, 50);
-    f.Settle();
-    f.Expect(2556, 947);
-    f.service._R21ResetPlacementFollow();
-    Check(!f.service._r21HaveMsaaBaseline && !f.service._r21CorrectionActive &&
-              !f.service._r21HaveNormalPosition,
-          "composition reset retained placement state");
-  }
-  std::cout << "PASS: pair geometry/failure and composition-lifetime guards\n";
+  // A viewport scaled on a monitor left of and above the desktop origin.
+  // Its physical bounds bring the initial extent within the document.
+  dpiMultiplier = 2;
+  documentWindow = {-800, -700, 0, 0};
+  context->view->documentExtent = {-400, -350, 0, 0};
+  context->view->extent = {-380, -500, -320, -460};
+  service->_UpdateCompositionWindow(context);
+  checkPosition(context->view->extent, 7);
+
+  // The document HWND appears elsewhere in the caller's logical units;
+  // those bounds must not redirect a valid extent in physical units.
+  documentWindow = {700, 440, 1100, 760};
+  context->view->documentExtent = {950, 744, 1053, 773};
+  context->view->extent = {1601, 1240, 1756, 1290};
+  service->_UpdateCompositionWindow(context);
+  checkPosition(context->view->extent, 8);
+
+  dpiMultiplier = 1;
+  documentWindow = {100, 200, 700, 680};
+  service->_cand->needsPosition = false;
+  caretWindow = kOtherCaret;
+  service->_UpdateCompositionWindow(context);
+  checkPosition(context->view->extent, 9);
+  caretWindow = kDocumentCaret;
+
+  // Replay the chat trace case where the obsolete extent repeats and the
+  // before-edit caret is one pixel off the final composition extent.
+  service->_cand->style().enhanced_position = false;
+  context->view->documentExtent = {};
+  service->_cand->needsPosition = true;
+  service->_compositionStartView = context->view;
+  service->_compositionStartExtent = {1914, 1631, 1914, 1659};
+  weasel::CandidateFirstPosition first;
+  auto offer = [&](const RECT& extent) {
+    context->view->extent = extent;
+    service->_UpdateCompositionWindow(context);
+    first.Update(service->_cand->last, service->_cand->firstFrameConflict);
+  };
+
+  offer({1892, 1631, 1892, 1659});
+  Check(first.rect && first.waitingForLayout,
+        "a conflicting first-frame position must wait for the host layout");
+  offer({1892, 1631, 1892, 1659});
+  Check(first.waitingForLayout,
+        "the same obsolete position must not authorize the first frame");
+  offer({1913, 1631, 1913, 1659});
+  Check(first.rect && !first.waitingForLayout && first.rect->left == 1913,
+        "the first frame must use the new native extent");
+
+  first = {};
+  service->_compositionStartExtent = {1913, 1631, 1913, 1659};
+  offer({1913, 1631, 1913, 1659});
+  Check(first.rect && !first.waitingForLayout,
+        "matching caret and composition positions must show immediately");
+
+  first = {};
+  offer({1913, 1590, 1913, 1618});
+  Check(first.rect && !first.waitingForLayout,
+        "a new line must retain native placement and avoidance");
+
+  first = {};
+  service->_compositionStartView = new ITfContextView;
+  offer({1892, 1631, 1892, 1659});
+  Check(first.rect && !first.waitingForLayout,
+        "a snapshot from another view must not defer the first frame");
+
+  std::cout << "PASS: conflicting first position waits for the corrected "
+               "native extent\n";
+  std::cout << "PASS: recorded pre-layout extent held, layout-ready extent "
+               "forwarded, "
+               "mixed-DPI and unrelated caret protected\n";
+  std::cout << "PASS: native TSF read, exact coordinate forwarding, "
+               "enhanced placement and CUAS handling\n";
 }
 
-}  // namespace placement_follow
+}  // namespace composition_placement

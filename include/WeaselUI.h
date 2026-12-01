@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <WeaselIPCData.h>
 #include <WeaselUserSettings.h>
@@ -12,6 +12,8 @@
 #include <utility>
 #include <WeaselUtility.h>
 
+class WeaselPanel;
+
 namespace weasel {
 
 enum ClientCapabilities {
@@ -19,6 +21,7 @@ enum ClientCapabilities {
 };
 
 class UIImpl;
+class NativeCandidateAcrylic;
 class DirectWriteResources;
 struct ResolvedFontChoice {
   std::wstring family;
@@ -34,18 +37,11 @@ using PDWR = an<DirectWriteResources>;
 //
 class UI {
  public:
-  UI() : pimpl_(0), in_server_(false) {}
-
-  virtual ~UI() {
-    if (pimpl_)
-      Destroy(true);
-    if (pDWR) {
-      pDWR.reset();
-    }
-  }
+  UI();
+  virtual ~UI();
 
   // 创建输入法界面
-  bool Create(HWND parent);
+  bool Create(HWND parent, bool needsCompositionPosition = false);
 
   // 销毁界面
   void Destroy(bool full = false);
@@ -56,12 +52,15 @@ class UI {
   void ShowWithTimeout(size_t millisec);
   bool IsCountingDown() const;
   bool IsShown() const;
+  bool NeedsCompositionPosition() const;
 
   // 重绘界面
   void Refresh();
 
   // 置输入焦点位置（光标跟随时移动候选窗）但不重绘
-  void UpdateInputPosition(RECT const& rc, bool trusted = false);
+  void UpdateInputPosition(const RECT& rc,
+                           bool fromComposition = false,
+                           bool firstFrameConflict = false);
 
   // 更新界面显示内容
   void Update(Context const& ctx, Status const& status);
@@ -76,14 +75,7 @@ class UI {
   bool GetIsReposition();
   bool& InServer() { return in_server_; }
 
-  using AcrylicServerQuery =
-      std::function<bool(DWORD&, DWORD&, DWORD&, DWORD&)>;
-  void SetAcrylicServerQuery(AcrylicServerQuery query) {
-    acrylicServerQuery_ = std::move(query);
-  }
-  const AcrylicServerQuery& acrylicServerQuery() const {
-    return acrylicServerQuery_;
-  }
+  NativeCandidateAcrylic* PrepareCandidateAcrylic();
 
   std::function<void(size_t* const, size_t* const, bool* const, bool* const)>&
   uiCallback() {
@@ -97,6 +89,9 @@ class UI {
   }
 
  private:
+  friend class ::WeaselPanel;
+  void OnFirstPositionTimeout();
+
   UIImpl* pimpl_;
   PDWR pDWR;
 
@@ -106,7 +101,8 @@ class UI {
   UIStyle style_;
   UIStyle ostyle_;
   bool in_server_;
-  AcrylicServerQuery acrylicServerQuery_;
+  std::unique_ptr<NativeCandidateAcrylic> acrylic_;
+  bool acrylicPreparationAttempted_ = false;
   std::function<void(size_t* const, size_t* const, bool* const, bool* const)>
       _UICallback;
 };

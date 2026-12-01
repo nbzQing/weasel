@@ -99,10 +99,9 @@ struct ITfContext : RefCounted {
 class WeaselTSF : public RefCounted {
  public:
   com_ptr<ITfComposition> _pComposition;
+  com_ptr<IUnknown> _compositionStartView;
   com_ptr<Candidate> _cand = new Candidate;
   DWORD _tfClientId = 1;
-  DWORD _r19ProbeGeneration = 1;
-  bool _r19ProbePending = false;
   void _EndComposition(com_ptr<ITfContext>, BOOL, BOOL = TRUE);
   void _ClearCompositionDisplayAttributes(TfEditCookie, ITfContext*, ITfRange*);
   void _FinalizeComposition();
@@ -186,13 +185,11 @@ int main() {
       com_ptr<ITfComposition> fresh = new ITfComposition;
       fresh->range->text = L"new preedit";
       f.service->_pComposition = fresh;
-      const auto generation = f.service->_r19ProbeGeneration;
       f.old->onEnd = [&] {
         Check(!f.service->_IsCurrentComposition(f.old), "stale end is active");
       };
       f.context->Drain();
       Check(f.service->_IsCurrentComposition(fresh) &&
-                f.service->_r19ProbeGeneration == generation &&
                 fresh->range->text == L"new preedit" &&
                 fresh->range->attributesCleared == 0 && fresh->ends == 0,
             "old cleanup damaged new composition");
@@ -254,7 +251,7 @@ int main() {
     std::cout << "PASS: rejected cleanup retains the active composition\n";
     candidate_recovery::Run();
     Check(liveObjects == 0, "candidate lifecycle tests leaked references");
-    placement_follow::Run();
+    composition_placement::Run();
     Check(liveObjects == 0, "placement tests leaked references");
     return 0;
   } catch (const std::exception& error) {

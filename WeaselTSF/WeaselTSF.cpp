@@ -30,7 +30,7 @@ WeaselTSF::WeaselTSF() {
   _fTestKeyDownPending = FALSE;
   _fTestKeyUpPending = FALSE;
 
-  _fCUASWorkaroundTested = _fCUASWorkaroundEnabled = FALSE;
+  _fCUASWorkaroundTested = FALSE;
 
   _cand = new CCandidateList(this);
 

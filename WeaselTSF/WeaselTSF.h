@@ -7,6 +7,8 @@
 class CCandidateList;
 class CLangBarItemButton;
 class CCompartmentEventSink;
+class CGetTextExtentEditSession;
+class CStartCompositionEditSession;
 
 class WeaselTSF : public ITfTextInputProcessorEx,
                   public ITfThreadMgrEventSink,
@@ -118,8 +120,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   HRESULT _SetCompartmentDWORD(const DWORD& value, const GUID guid);
 
   /* Composition */
-  void _StartComposition(com_ptr<ITfContext> pContext,
-                         BOOL fCUASWorkaroundEnabled);
+  void _StartComposition(com_ptr<ITfContext> pContext);
   void _EndComposition(com_ptr<ITfContext> pContext,
                        BOOL clear,
                        BOOL endUI = TRUE);
@@ -129,31 +130,13 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _IsComposing();
   BOOL _IsCurrentComposition(ITfComposition* pComposition);
   void _SetComposition(com_ptr<ITfComposition> pComposition);
-  void _SetCompositionPosition(const RECT& rc, bool trusted = false);
+  void _SetCompositionPosition(const RECT& rc,
+                               bool fromComposition,
+                               bool firstFrameConflict = false);
+  bool _NeedsCompositionPosition() const;
   BOOL _UpdateCompositionWindow(com_ptr<ITfContext> pContext);
   void _FinalizeComposition();
   void _AbortComposition(bool clear = true);
-
-  /* R19 diagnostic-only placement probe. Never updates candidate position. */
-  void _R19ResetPlacementProbeDiagnostics();
-  void _R19PlacementProbeTick(com_ptr<ITfContext> pContext);
-  void _R19CompletePlacementProbe(DWORD generation,
-                                  HRESULT textExtHr,
-                                  const RECT* rect,
-                                  BOOL clipped);
-  void _R20CompleteRangeSourceProbe(DWORD generation,
-                                    HRESULT selectionHr,
-                                    const RECT* selectionRect,
-                                    BOOL selectionClipped,
-                                    HRESULT compositionStartHr,
-                                    const RECT* compositionStartRect,
-                                    BOOL compositionStartClipped,
-                                    HRESULT compositionEndHr,
-                                    const RECT* compositionEndRect,
-                                    BOOL compositionEndClipped);
-  void _R21PlacementFollowTick(com_ptr<ITfContext> pContext);
-  void _R21ResetPlacementFollow();
-  void _R19PublishPlacementProbeDiagnostics(HWND hwnd) const;
 
   /* Language bar */
   HWND _GetFocusedContextWindow();
@@ -248,7 +231,11 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   com_ptr<CCompartmentEventSink> _pKeyboardCompartmentSink;
   com_ptr<CCompartmentEventSink> _pConvertionCompartmentSink;
 
+  friend class CGetTextExtentEditSession;
+  friend class CStartCompositionEditSession;
   com_ptr<ITfComposition> _pComposition;
+  com_ptr<ITfContextView> _compositionStartView;
+  RECT _compositionStartExtent{};
 
   com_ptr<CLangBarItemButton> _pLangBarButton;
 
@@ -257,80 +244,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   LONG _cRef;  // COM ref count
 
   /* CUAS Candidate Window Position Workaround */
-  BOOL _fCUASWorkaroundTested, _fCUASWorkaroundEnabled;
-
-  /* R19 diagnostic-only placement probe state. */
-  bool _r19ProbePending = false;
-  DWORD _r19ProbeGeneration = 0;
-  DWORD _r19ProbeRequests = 0;
-  DWORD _r19ProbeSubmitted = 0;
-  DWORD _r19ProbeCoalesced = 0;
-  DWORD _r19ProbeCompleted = 0;
-  DWORD _r19ProbeFailures = 0;
-  DWORD _r19ProbeRectChanges = 0;
-  DWORD _r19LayoutCallbacks = 0;
-  DWORD _r19LayoutChanges = 0;
-  DWORD _r19NormalPositionRequests = 0;
-  HRESULT _r19ProbeLastSubmitHr = S_OK;
-  HRESULT _r19ProbeLastSessionHr = S_OK;
-  HRESULT _r19ProbeLastTextExtHr = S_OK;
-  bool _r19ProbeHasRect = false;
-  RECT _r19ProbeLastRect = {};
-  BOOL _r19ProbeLastClipped = FALSE;
-  HWND _r19ProbeViewHwnd = nullptr;
-
-  /* R20 diagnostic-only range-source comparison. */
-  DWORD _r20SamplesCompleted = 0;
-  DWORD _r20SelectionFailures = 0;
-  DWORD _r20CompositionStartFailures = 0;
-  DWORD _r20CompositionEndFailures = 0;
-  DWORD _r20SelectionRectChanges = 0;
-  DWORD _r20CompositionStartRectChanges = 0;
-  DWORD _r20CompositionEndRectChanges = 0;
-  HRESULT _r20SelectionLastTextExtHr = S_OK;
-  HRESULT _r20CompositionStartLastTextExtHr = S_OK;
-  HRESULT _r20CompositionEndLastTextExtHr = S_OK;
-  bool _r20SelectionHasRect = false;
-  bool _r20CompositionStartHasRect = false;
-  bool _r20CompositionEndHasRect = false;
-  RECT _r20SelectionLastRect = {};
-  RECT _r20CompositionStartLastRect = {};
-  RECT _r20CompositionEndLastRect = {};
-  BOOL _r20SelectionLastClipped = FALSE;
-  BOOL _r20CompositionStartLastClipped = FALSE;
-  BOOL _r20CompositionEndLastClipped = FALSE;
-
-  /* R21 generic TSF + MSAA placement follow state. */
-  DWORD _r21LastR20Sample = 0;
-  bool _r21HaveAuthoritativeStart = false;
-  RECT _r21AuthoritativeStart = {};
-  bool _r21HaveTsfPair = false;
-  RECT _r21PairStart = {};
-  RECT _r21PairEnd = {};
-  bool _r21HaveMsaaBaseline = false;
-  RECT _r21BaselineMsaa = {};
-  HWND _r21BaselineFocus = nullptr;
-  HWND _r21BaselineRoot = nullptr;
-  LONG _r21BaselineCorrectionX = 0;
-  LONG _r21BaselineCorrectionY = 0;
-  LONG _r21CorrectionX = 0;
-  LONG _r21CorrectionY = 0;
-  bool _r21CorrectionActive = false;
-  bool _r21MotionProvisional = false;
-  DWORD _r21MotionProvisionalTick = 0;
-  bool _r21MotionActive = false;
-  DWORD _r21LastTextActivityTick = 0;
-  bool _r21HaveNormalPosition = false;
-  RECT _r21LastNormalPosition = {};
-  bool _r21HaveOutputPosition = false;
-  RECT _r21LastOutputPosition = {};
-  DWORD _r21AuthoritativeRequeries = 0;
-  DWORD _r21Rebases = 0;
-  DWORD _r21MotionGates = 0;
-  DWORD _r21MotionActivations = 0;
-  DWORD _r21CorrectionUpdates = 0;
-  DWORD _r21MsaaUnavailable = 0;
-  DWORD _r21GuardResets = 0;
+  BOOL _fCUASWorkaroundTested;
 
   /* Weasel Related */
   weasel::Client m_client;

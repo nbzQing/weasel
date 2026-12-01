@@ -24,6 +24,8 @@ Write-Output 'Prepared production composition routines for regression tests'
 
 $taskCandidate = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\CandidateList.cpp') -Raw
 $taskCandidateParts = @(
+    (Get-Section $taskCandidate 'void CCandidateList::UpdateUI(' 'void CCandidateList::UpdateStyle('),
+    (Get-Section $taskCandidate 'HRESULT CCandidateList::_UpdateUIElement()' 'void CCandidateList::StartUI()'),
     (Get-Section $taskCandidate 'void CCandidateList::Destroy()' 'UIStyle& CCandidateList::style()'),
     (Get-Section $taskCandidate 'void CCandidateList::StartUI()' 'com_ptr<ITfContext> CCandidateList::GetContextDocument()'),
     (Get-Section $taskSource 'STDMETHODIMP WeaselTSF::OnCompositionTerminated(' 'void WeaselTSF::_SetComposition('),
@@ -33,16 +35,7 @@ $taskCandidateParts = @(
 [IO.File]::WriteAllText((Join-Path $taskDirectory 'candidate-under-test.inc'), ($taskCandidateParts -join "`r`n"), (New-Object Text.UTF8Encoding($false)))
 Write-Output 'Prepared production UI lifecycle routines for recovery tests'
 
-# Keep placement tests tied to the production state and both callback paths.
-# Only the clock, accessibility provider, and host edit-session dispatch are
-# controlled by the harness; no positioning algorithm is copied into it.
-$taskHeader = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\WeaselTSF.h') -Raw
-$taskPlacementParts = @(
-    (Get-Section $taskSource 'constexpr DWORD kR21MotionGateMs' 'bool R21ReadMsaaCaret('),
-    (Get-Section $taskSource 'RECT R21TranslateRect(' '}  // namespace'),
-    (Get-Section $taskSource 'void WeaselTSF::_R21ResetPlacementFollow()' 'void WeaselTSF::_R19PublishPlacementProbeDiagnostics('),
-    (Get-Section $taskSource 'void WeaselTSF::_SetCompositionPosition(' '/* Inline Preedit */')
-)
-[IO.File]::WriteAllText((Join-Path $taskDirectory 'placement-under-test.inc'), ($taskPlacementParts -join "`r`n"), (New-Object Text.UTF8Encoding($false)))
-[IO.File]::WriteAllText((Join-Path $taskDirectory 'placement-state.inc'), (Get-Section $taskHeader '  DWORD _r20SamplesCompleted' '  /* Weasel Related */'), (New-Object Text.UTF8Encoding($false)))
-Write-Output 'Prepared production placement routines and state for scroll/move tests'
+# Capture the real TSF coordinate reader and native position forwarding.
+$placement = Get-Section $taskSource '/* Get Text Extent */' '/* Inline Preedit */'
+[IO.File]::WriteAllText((Join-Path $taskDirectory 'placement-under-test.inc'), $placement, (New-Object Text.UTF8Encoding($false)))
+Write-Output 'Prepared production native placement routines for regression tests'

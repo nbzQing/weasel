@@ -80,6 +80,7 @@ class AccentEditor {
   Color preview_{};
   std::optional<Color> pending_pick_;
   bool editable_ = false, syncing_ = false, picking_ = false;
+  int updating_edit_id_ = 0;
   Model model_ = Model::Rgb;
   Changed changed_;
   Picker picker_;
@@ -120,19 +121,34 @@ class AccentEditor {
     ::GetWindowTextW(control, value, _countof(value));
     return value;
   }
-  void SetColor(Color value) {
+  void SetColor(Color value, int edited_id = 0) {
     if (!editable_ || color_ == value)
       return;
     color_ = value;
+    const int previous_edit_id = updating_edit_id_;
+    updating_edit_id_ = edited_id;
     Refresh();
     if (changed_)
       changed_(value);
+    updating_edit_id_ = previous_edit_id;
+  }
+  void SyncEditText(int id, const std::wstring& text) {
+    if (id == updating_edit_id_)
+      return;
+    const HWND edit = ::GetDlgItem(window_, id);
+    if (Text(edit) != text)
+      ::SetWindowTextW(edit, text.c_str());
+  }
+  void RestoreEditText(int id, const std::wstring& text) {
+    syncing_ = true;
+    SyncEditText(id, text);
+    syncing_ = false;
   }
   void Refresh() {
     if (!window_)
       return;
     syncing_ = true;
-    ::SetDlgItemTextW(window_, kCode, Hex(color_).c_str());
+    SyncEditText(kCode, Hex(color_));
     const auto values = Values(color_, model_);
     const wchar_t* labels[][4] = {{L"", L"", L"", L""},
                                   {L"红色", L"绿色", L"蓝色", L""},
@@ -180,8 +196,8 @@ class AccentEditor {
                         labels[static_cast<int>(model_)][i]);
       ::SetDlgItemTextW(window_, kChannelLetter + i,
                         letters[static_cast<int>(model_)][i]);
-      ::SetDlgItemTextW(window_, kChannelNumber + i,
-                        std::to_wstring(int(std::lround(values[i]))).c_str());
+      SyncEditText(kChannelNumber + i,
+                   std::to_wstring(int(std::lround(values[i]))));
       ::InvalidateRect(::GetDlgItem(window_, kChannelSlider + i), nullptr,
                        FALSE);
     }
@@ -191,7 +207,7 @@ class AccentEditor {
     ::InvalidateRect(::GetDlgItem(window_, kSwatch), nullptr, FALSE);
     syncing_ = false;
   }
-  void UpdateComponents() {
+  void UpdateComponents(int edited_id) {
     if (syncing_ || !editable_)
       return;
     std::array<double, 4> values{};
@@ -204,7 +220,7 @@ class AccentEditor {
     }
     const auto color = FromValues(model_, values);
     if (color)
-      SetColor(*color);
+      SetColor(*color, edited_id);
   }
   void UpdateSlider(HWND slider, int x) {
     if (!editable_)
@@ -702,13 +718,25 @@ class AccentEditor {
           return 0;
         if (id == kCode && notice == EN_CHANGE) {
           if (auto parsed = Parse(Text(::GetDlgItem(window, kCode))))
-            self->SetColor(*parsed);
+            self->SetColor(*parsed, id);
           return 0;
         }
-        if (id >= kChannelNumber && id < kChannelNumber + 4 &&
-            notice == EN_CHANGE) {
-          self->UpdateComponents();
+        if (id == kCode && notice == EN_KILLFOCUS) {
+          self->RestoreEditText(id, Hex(self->color_));
           return 0;
+        }
+        if (id >= kChannelNumber && id < kChannelNumber + self->Count()) {
+          if (notice == EN_CHANGE) {
+            self->UpdateComponents(id);
+            return 0;
+          }
+          if (notice == EN_KILLFOCUS) {
+            const auto values = Values(self->color_, self->model_);
+            const int channel = id - kChannelNumber;
+            self->RestoreEditText(
+                id, std::to_wstring(int(std::lround(values[channel]))));
+            return 0;
+          }
         }
         break;
       }

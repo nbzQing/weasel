@@ -308,6 +308,10 @@
     </ClCompile>
     <ClCompile Include="VerticalLayout.cpp" />
     <ClCompile Include="VHorizontalLayout.cpp" />
+    <ClCompile Include="NativeCandidateAcrylic.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+    </ClCompile>
     <ClCompile Include="WeaselPanel.cpp" />
     <ClCompile Include="WeaselUI.cpp" />
   </ItemGroup>
@@ -321,6 +325,8 @@
     <ClInclude Include="targetver.h" />
     <ClInclude Include="VerticalLayout.h" />
     <ClInclude Include="VHorizontalLayout.h" />
+    <ClInclude Include="NativeCandidateAcrylic.h" />
+    <ClInclude Include="WeaselGaussianBlurEffect.h" />
     <ClInclude Include="WeaselPanel.h" />
     <ClInclude Include="..\include\WeaselUI.h" />
   </ItemGroup>

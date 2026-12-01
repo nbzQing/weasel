@@ -19,6 +19,7 @@ inline constexpr wchar_t kUserSettingsKey[] =
 inline constexpr wchar_t kPreviewUserSettingsKey[] =
     L"Software\\Rime\\Weasel\\PreviewUserSettings";
 inline constexpr wchar_t kAcrylicEnabledSetting[] = L"AcrylicEnabled";
+inline constexpr wchar_t kAcrylicMaterialSetting[] = L"AcrylicMaterial";
 inline constexpr wchar_t kAppearanceThemeModeSetting[] = L"AppearanceThemeMode";
 inline constexpr wchar_t kStatusIconChineseSetting[] = L"StatusIconChinese";
 inline constexpr wchar_t kStatusIconEnglishSetting[] = L"StatusIconEnglish";
@@ -427,13 +428,48 @@ inline bool ResolveAppearanceDarkMode(AppearanceThemeMode mode,
   return system_dark;
 }
 
+struct AcrylicMaterialSettings {
+  static constexpr DWORD kMaxPercent = 100;
+  DWORD blur = 60;
+  DWORD tint = 82;
+
+  float BlurAmount() const {
+    return 0.5f + 47.5f * (static_cast<float>(blur) / kMaxPercent);
+  }
+  BYTE TintAlpha(unsigned palette_alpha) const {
+    return static_cast<BYTE>((palette_alpha * tint + 50) / kMaxPercent);
+  }
+  bool operator!=(const AcrylicMaterialSettings& other) const {
+    return blur != other.blur || tint != other.tint;
+  }
+  static AcrylicMaterialSettings Load(const UserSettingsStore& store) {
+    const AcrylicMaterialSettings defaults;
+    const DWORD value =
+        store.ReadDword(kAcrylicMaterialSetting, defaults.Encode());
+    const DWORD blur = value & 0xff;
+    const DWORD tint = value >> 8;
+    return blur <= kMaxPercent && tint <= kMaxPercent
+               ? AcrylicMaterialSettings{blur, tint}
+               : defaults;
+  }
+  LSTATUS Save(const UserSettingsStore& store) const {
+    return store.WriteDword(kAcrylicMaterialSetting, Encode());
+  }
+
+ private:
+  DWORD Encode() const { return blur | (tint << 8); }
+};
+
 struct UserSettings {
   // Preserve this Acrylic branch's existing appearance when no choice is saved.
   bool acrylic = true;
+  AcrylicMaterialSettings acrylic_material;
   AppearanceThemeMode appearance_theme_mode = AppearanceThemeMode::FollowSystem;
 
   static UserSettings Load() {
     UserSettings settings;
+    settings.acrylic_material =
+        AcrylicMaterialSettings::Load(UserSettingsStore());
     settings.acrylic =
         UserSettingsStore().ReadBool(kAcrylicEnabledSetting, settings.acrylic);
     const DWORD theme_mode = UserSettingsStore().ReadDword(

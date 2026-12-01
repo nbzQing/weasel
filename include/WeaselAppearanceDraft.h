@@ -16,10 +16,12 @@ class AppearanceDraft {
 
   void Load(const Colors& colors,
             bool acrylic,
-            AppearanceThemeMode theme_mode) {
+            AppearanceThemeMode theme_mode,
+            AcrylicMaterialSettings acrylic_material = {}) {
     colors_ = saved_colors_ = colors;
     acrylic_ = saved_acrylic_ = acrylic;
     theme_mode_ = saved_theme_mode_ = theme_mode;
+    material_ = saved_material_ = acrylic_material;
   }
   const Colors& colors() const { return colors_; }
   bool acrylic() const { return acrylic_; }
@@ -28,6 +30,9 @@ class AppearanceDraft {
   AppearanceThemeMode saved_theme_mode() const { return saved_theme_mode_; }
   void SetAcrylic(bool acrylic) { acrylic_ = acrylic; }
   void SetThemeMode(AppearanceThemeMode mode) { theme_mode_ = mode; }
+  AcrylicMaterialSettings material() const { return material_; }
+  AcrylicMaterialSettings saved_material() const { return saved_material_; }
+  void SetMaterial(AcrylicMaterialSettings material) { material_ = material; }
   std::size_t offset() const { return acrylic_ ? 0 : 2; }
   const std::string& current(bool dark) const {
     return colors_[offset() + (dark ? 1 : 0)];
@@ -41,18 +46,21 @@ class AppearanceDraft {
   }
   void Reset() {
     acrylic_ = true;
+    material_ = {};
     theme_mode_ = AppearanceThemeMode::FollowSystem;
     colors_ = {"base:Fluent_light", "base:Fluent_dark", "base:Fluent_light",
                "base:Fluent_dark"};
   }
   bool changed() const {
     return acrylic_ != saved_acrylic_ || theme_mode_ != saved_theme_mode_ ||
-           colors_ != saved_colors_;
+           colors_ != saved_colors_ || material_ != saved_material_;
   }
 
  private:
   Colors colors_{};
   Colors saved_colors_{};
+  AcrylicMaterialSettings material_;
+  AcrylicMaterialSettings saved_material_;
   bool acrylic_ = true;
   bool saved_acrylic_ = true;
   AppearanceThemeMode theme_mode_ = AppearanceThemeMode::FollowSystem;

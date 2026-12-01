@@ -45,6 +45,9 @@ class AppearancePreviewCache {
     add(height);
     add(p.dark);
     add(p.acrylic);
+    if (p.material) {
+      add(p.material->tint);
+    }
     add(p.horizontal);
     add(p.radius);
     add(p.highlight_radius);

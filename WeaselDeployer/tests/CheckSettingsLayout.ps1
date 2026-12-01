@@ -517,7 +517,8 @@ if ($traySdk -notmatch 'm_hCurrentIcon = icon \? ::CopyIcon\(icon\)' -or
     $status -match 'LoadIconFile\(schema->native\[state\]\)' -or
     $serverApp -notmatch 'm_ui\.ReloadUserSettings\(\)[\s\S]{0,100}?tray_icon\.ReloadSettings\(\)' -or
     $panel -notmatch 'styleChanged = m_ostyle != m_style' -or
-    $panel -notmatch 'acrylicModeChanged \|\| styleChanged' -or
+    $panel -notmatch 'OnCreate\([\s\S]{0,650}?SetCandidateAcrylic\(m_ui\.PrepareCandidateAcrylic\(\)\)' -or
+    $panel -notmatch 'ReloadUserSettings\(\)[\s\S]{0,720}?pDWR->ReloadUserSettings\(\)[\s\S]{0,90}?Refresh\(\)[\s\S]{0,55}?RedrawWindow\(\)' -or
     $directWrite -notmatch 'CreateFontFromLOGFONT' -or
     $directWrite -notmatch 'SetFontFamilyName\(resolved\.family' -or
     $directWrite -notmatch 'pPreeditTextFormat\.Get\(\)[\s\S]{0,80}?FontRole::Preedit' -or
@@ -535,8 +536,7 @@ if ($traySdk -notmatch 'm_hCurrentIcon = icon \? ::CopyIcon\(icon\)' -or
     $tsfResource -notmatch 'IDI_CAPS\s+ICON\s+"\.\.\\\\resource\\\\caps\.ico"' -or
     $tsfResource -match 'ID_WEASELTRAY_EXTENDED_SETTINGS|ID_WEASELTRAY_ACRYLIC' -or
     $serverApp -notmatch 'SetCapsLockStateCallback' -or
-    $uiHost -notmatch 'panel\.Create\([\s\S]{0,450}?' +
-      'panel\.ReloadUserSettings\(\)' -or
+    $panel -notmatch 'OnCreate\([\s\S]{0,740}?pDWR->ReloadUserSettings\(\)[\s\S]{0,70}?Refresh\(\)' -or
     $deployer -notmatch 'SetProcessDpiAwareness\(PROCESS_PER_MONITOR_DPI_AWARE\)' -or
     $serverApp -notmatch 'ID_WEASELTRAY_SETTINGS,[\s\S]{0,160}?L"/input"' -or
     $deployer -notmatch 'L"/input"[\s\S]{0,80}?configurator\.Run\(false\)' -or

@@ -65,11 +65,8 @@ STDMETHODIMP WeaselTSF::OnLayoutChange(ITfContext* pContext,
   if (pContext != _pTextEditSinkContext)
     return S_OK;
 
-  ++_r19LayoutCallbacks;
-  if (lcode == TF_LC_CHANGE) {
-    ++_r19LayoutChanges;
+  if (lcode == TF_LC_CHANGE)
     _UpdateCompositionWindow(pContext);
-  }
   return S_OK;
 }
 

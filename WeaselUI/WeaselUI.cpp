@@ -1,6 +1,9 @@
 #include "stdafx.h"
 #include <WeaselUI.h>
+#include "NativeCandidateAcrylic.h"
 #include "WeaselPanel.h"
+
+#include <CandidateFirstPosition.h>
 
 using namespace weasel;
 
@@ -23,8 +26,6 @@ class weasel::UIImpl {
   void Show();
   void Hide();
   void ShowWithTimeout(size_t millisec);
-  void UpdateInputPosition(RECT const& rc, bool trusted);
-  void CancelInitialShow();
   bool IsShown() const { return shown; }
   void ReloadUserSettings() {
     if (panel.IsWindow())
@@ -35,33 +36,59 @@ class weasel::UIImpl {
                                _In_ UINT uMsg,
                                _In_ UINT_PTR idEvent,
                                _In_ DWORD dwTime);
-  static VOID CALLBACK OnInitialShowTimer(_In_ HWND hwnd,
-                                          _In_ UINT uMsg,
-                                          _In_ UINT_PTR idEvent,
-                                          _In_ DWORD dwTime);
   static const int AUTOHIDE_TIMER = 20121220;
-  static const int INITIAL_SHOW_TIMER = 20121221;
   static UINT_PTR timer;
   bool shown;
-  bool initialShowPending = false;
-  bool hasFreshAnchor = false;
-  bool hasTrustedAnchor = false;
-  RECT lastAnchor = {};
-  DWORD initialShowTick = 0;
-  DWORD latestAnchorTick = 0;
-
- private:
-  void ShowNow();
-  void ScheduleInitialShow();
+  bool showPending = false;
+  CandidateFirstPosition firstCompositionPosition;
+  void ClearFirstCompositionPosition() {
+    if (panel.IsWindow() && firstCompositionPosition.waitingForLayout)
+      panel.KillTimer(WeaselPanel::kFirstPositionTimer);
+    firstCompositionPosition = {};
+  }
 };
 
 UINT_PTR UIImpl::timer = 0;
 
-void UIImpl::ShowNow() {
+UI::UI() : pimpl_(nullptr), in_server_(false) {
+  PrepareCandidateAcrylic();
+}
+
+NativeCandidateAcrylic* UI::PrepareCandidateAcrylic() {
+  const bool enabled =
+      UserSettingsStore().ReadBool(kAcrylicEnabledSetting, true);
+  if (!enabled) {
+    acrylicPreparationAttempted_ = false;
+    return nullptr;
+  }
+  if (!acrylic_ && !acrylicPreparationAttempted_) {
+    acrylicPreparationAttempted_ = true;
+    const auto material = AcrylicMaterialSettings::Load(UserSettingsStore());
+    acrylic_ = NativeCandidateAcrylic::Prepare(material.BlurAmount());
+  }
+  return acrylic_.get();
+}
+
+UI::~UI() {
+  if (pimpl_)
+    Destroy(true);
+}
+
+void UIImpl::Show() {
   if (!panel.IsWindow())
     return;
+  if (panel.NeedsCompositionPosition()) {
+    if (!firstCompositionPosition.rect ||
+        firstCompositionPosition.waitingForLayout) {
+      showPending = true;
+      return;
+    }
+    const RECT position = *firstCompositionPosition.rect;
+    ClearFirstCompositionPosition();
+    showPending = false;
+    panel.PositionFirstCompositionFrame(position);
+  }
   panel.ShowWindow(SW_SHOWNA);
-  panel.ShowAcrylicBackdrop();
   shown = true;
   if (timer) {
     KillTimer(panel.m_hWnd, AUTOHIDE_TIMER);
@@ -69,104 +96,14 @@ void UIImpl::ShowNow() {
   }
 }
 
-void UIImpl::ScheduleInitialShow() {
-  if (!panel.IsWindow() || !initialShowPending)
-    return;
-  // The candidate content can be ready before the host's asynchronous text
-  // extent. Keep the first frame hidden while subsequent layout notifications
-  // replace a provisional caret rectangle, regardless of the host application.
-  constexpr DWORD kAnchorQuietMs = 50;
-  constexpr DWORD kTrustedAnchorQuietMs = 16;
-  constexpr DWORD kMaximumWaitMs = 120;
-  const DWORD now = GetTickCount();
-  const DWORD elapsed = now - initialShowTick;
-  const DWORD remaining =
-      elapsed < kMaximumWaitMs ? kMaximumWaitMs - elapsed : 0;
-  const DWORD anchorElapsed = now - latestAnchorTick;
-  const DWORD quietMs =
-      hasTrustedAnchor ? kTrustedAnchorQuietMs : kAnchorQuietMs;
-  const DWORD quietRemaining =
-      hasFreshAnchor && anchorElapsed < quietMs ? quietMs - anchorElapsed : 0;
-  const DWORD delay =
-      hasFreshAnchor ? min(quietRemaining, remaining) : remaining;
-  if (delay == 0) {
-    CancelInitialShow();
-    ShowNow();
-    return;
-  }
-  if (!SetTimer(panel.m_hWnd, INITIAL_SHOW_TIMER, delay,
-                &UIImpl::OnInitialShowTimer)) {
-    CancelInitialShow();
-    ShowNow();
-  }
-}
-
-void UIImpl::Show() {
-  if (!panel.IsWindow() || shown)
-    return;
-  if (!initialShowPending) {
-    initialShowPending = true;
-    initialShowTick = GetTickCount();
-    if (!SetPropW(panel.m_hWnd, L"WeaselInitialShowOwner", this)) {
-      initialShowPending = false;
-      ShowNow();
-      return;
-    }
-  }
-  ScheduleInitialShow();
-}
-
-void UIImpl::CancelInitialShow() {
-  if (panel.IsWindow()) {
-    KillTimer(panel.m_hWnd, INITIAL_SHOW_TIMER);
-    RemovePropW(panel.m_hWnd, L"WeaselInitialShowOwner");
-  }
-  initialShowPending = false;
-}
-
-void UIImpl::UpdateInputPosition(RECT const& rc, bool trusted) {
-  if (!panel.IsWindow())
-    return;
-  panel.MoveTo(rc);
-  if (rc.bottom > rc.top) {
-    // Layout callbacks may repeat the same rectangle. Only a changed anchor
-    // needs a new settling period; duplicate callbacks must not postpone the
-    // first visible frame.
-    if (!hasFreshAnchor || !::EqualRect(&lastAnchor, &rc)) {
-      lastAnchor = rc;
-      latestAnchorTick = GetTickCount();
-      hasTrustedAnchor = trusted;
-    } else if (trusted) {
-      hasTrustedAnchor = true;
-    }
-    hasFreshAnchor = true;
-  } else {
-    hasFreshAnchor = false;
-    hasTrustedAnchor = false;
-  }
-  if (initialShowPending)
-    ScheduleInitialShow();
-}
-
-VOID CALLBACK UIImpl::OnInitialShowTimer(_In_ HWND hwnd,
-                                         _In_ UINT uMsg,
-                                         _In_ UINT_PTR idEvent,
-                                         _In_ DWORD dwTime) {
-  auto* self =
-      reinterpret_cast<UIImpl*>(GetPropW(hwnd, L"WeaselInitialShowOwner"));
-  if (self && self->initialShowPending)
-    self->ScheduleInitialShow();
-}
-
 void UIImpl::Hide() {
+  showPending = false;
+  if (firstCompositionPosition.waitingForLayout)
+    ClearFirstCompositionPosition();
   if (!panel.IsWindow())
     return;
-  CancelInitialShow();
-  panel.HideAcrylicBackdrop();
   panel.ShowWindow(SW_HIDE);
   shown = false;
-  hasFreshAnchor = false;
-  hasTrustedAnchor = false;
   if (timer) {
     KillTimer(panel.m_hWnd, AUTOHIDE_TIMER);
     timer = 0;
@@ -176,10 +113,8 @@ void UIImpl::Hide() {
 void UIImpl::ShowWithTimeout(size_t millisec) {
   if (!panel.IsWindow())
     return;
-  CancelInitialShow();
   DLOG(INFO) << "ShowWithTimeout: " << millisec;
   panel.ShowWindow(SW_SHOWNA);
-  panel.ShowAcrylicBackdrop();
   shown = true;
   SetTimer(panel.m_hWnd, AUTOHIDE_TIMER, static_cast<UINT>(millisec),
            &UIImpl::OnTimer);
@@ -199,42 +134,27 @@ VOID CALLBACK UIImpl::OnTimer(_In_ HWND hwnd,
   }
 }
 
-bool UI::Create(HWND parent) {
-  if (pimpl_) {
-    pimpl_->CancelInitialShow();
-    pimpl_->shown = false;
-    pimpl_->hasFreshAnchor = false;
-    pimpl_->hasTrustedAnchor = false;
-    pimpl_->panel.Create(
-        parent, 0, 0, WS_POPUP,
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-        0U, 0);
-    // The TSF candidate window is destroyed between UI lifecycles while its
-    // DirectWrite resources remain alive.  It can therefore miss the settings
-    // broadcast sent while no window exists.  Reload whenever the window is
-    // recreated so the next composition uses the persisted font choices.
-    pimpl_->panel.ReloadUserSettings();
-    return true;
-  }
-
-  pimpl_ = new UIImpl(*this);
+bool UI::Create(HWND parent, bool needsCompositionPosition) {
+  DWORD style =
+      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+  if (PrepareCandidateAcrylic())
+    style |= WS_EX_NOREDIRECTIONBITMAP;
+  if (!pimpl_)
+    pimpl_ = new UIImpl(*this);
   if (!pimpl_)
     return false;
 
-  pimpl_->panel.Create(
-      parent, 0, 0, WS_POPUP,
-      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-      0U, 0);
-  pimpl_->panel.ReloadUserSettings();
+  pimpl_->shown = false;
+  pimpl_->showPending = false;
+  pimpl_->ClearFirstCompositionPosition();
+  pimpl_->panel.SetNeedsCompositionPosition(needsCompositionPosition);
+  pimpl_->panel.Create(parent, 0, 0, WS_POPUP, style, 0U, 0);
   return true;
 }
 
 void UI::Destroy(bool full) {
   if (pimpl_) {
-    pimpl_->CancelInitialShow();
-    pimpl_->shown = false;
-    pimpl_->hasFreshAnchor = false;
-    pimpl_->hasTrustedAnchor = false;
+    pimpl_->ClearFirstCompositionPosition();
     // destroy panel
     if (pimpl_->panel.IsWindow()) {
       pimpl_->panel.DestroyWindow();
@@ -280,6 +200,11 @@ bool UI::IsShown() const {
   return pimpl_ && pimpl_->IsShown();
 }
 
+bool UI::NeedsCompositionPosition() const {
+  return pimpl_ && pimpl_->panel.IsWindow() &&
+         pimpl_->panel.NeedsCompositionPosition();
+}
+
 void UI::Refresh() {
   if (pimpl_) {
     pimpl_->Refresh();
@@ -291,10 +216,42 @@ void UI::ReloadUserSettings() {
     pimpl_->ReloadUserSettings();
 }
 
-void UI::UpdateInputPosition(RECT const& rc, bool trusted) {
-  if (pimpl_ && pimpl_->panel.IsWindow()) {
-    pimpl_->UpdateInputPosition(rc, trusted);
+void UI::OnFirstPositionTimeout() {
+  if (!pimpl_ || !pimpl_->firstCompositionPosition.waitingForLayout)
+    return;
+  pimpl_->firstCompositionPosition.waitingForLayout = false;
+  if (pimpl_->showPending)
+    pimpl_->Show();
+}
+
+void UI::UpdateInputPosition(const RECT& rc,
+                             bool fromComposition,
+                             bool firstFrameConflict) {
+  if (!pimpl_ || !pimpl_->panel.IsWindow())
+    return;
+  if (pimpl_->panel.NeedsCompositionPosition()) {
+    if (fromComposition) {
+      auto& first = pimpl_->firstCompositionPosition;
+      const bool wasWaiting = first.waitingForLayout;
+      first.Update(rc, firstFrameConflict);
+      if (first.waitingForLayout) {
+        // Repeated stale extents must not restart the fallback timeout.
+        if (wasWaiting)
+          return;
+        constexpr UINT kLayoutWaitMs = 32;
+        if (pimpl_->panel.SetTimer(WeaselPanel::kFirstPositionTimer,
+                                   kLayoutWaitMs))
+          return;
+        first.waitingForLayout = false;
+      } else if (wasWaiting) {
+        pimpl_->panel.KillTimer(WeaselPanel::kFirstPositionTimer);
+      }
+      if (pimpl_->showPending)
+        pimpl_->Show();
+    }
+    return;
   }
+  pimpl_->panel.MoveTo(rc);
 }
 
 void UI::Update(const Context& ctx, const Status& status) {

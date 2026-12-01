@@ -95,7 +95,6 @@ LangString LNKFORSETUP ${LANG_TRADCHINESE} "【小狼毫】安裝選項"
 LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載小狼毫"
 LangString CONFIRMATION ${LANG_TRADCHINESE} "安裝前，請先卸載舊版本的小狼毫。$\n$\n按下「確定」移除舊版本，按下「取消」放棄本次安裝。"
 LangString SYSTEMVERSIONNOTOK ${LANG_TRADCHINESE} "您的系统不被支持，最低系統要求:Windows 8.1!"
-LangString AUTONOTIFYUPDATE ${LANG_TRADCHINESE} "自動發現新版本時，彈出升級提示？"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 LangString DISPLAYNAME ${LANG_SIMPCHINESE} "小狼毫输入法"
@@ -112,7 +111,6 @@ LangString LNKFORSETUP ${LANG_SIMPCHINESE} "【小狼毫】安装选项"
 LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载小狼毫"
 LangString CONFIRMATION ${LANG_SIMPCHINESE} '安装前，请先卸载旧版本的小狼毫。$\n$\n点击 "确定" 移除旧版本，或点击 "取消" 放弃本次安装。'
 LangString SYSTEMVERSIONNOTOK ${LANG_SIMPCHINESE} "您的系統不被支持，最低系统要求:Windows 8.1!"
-LangString AUTONOTIFYUPDATE ${LANG_SIMPCHINESE} "自动发现新版本时，弹出升级提示？"
 
 !insertmacro MUI_LANGUAGE "English"
 LangString DISPLAYNAME ${LANG_ENGLISH} "Weasel"
@@ -129,7 +127,6 @@ LangString LNKFORSETUP ${LANG_ENGLISH} "Weasel Installation Preference"
 LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Weasel"
 LangString CONFIRMATION ${LANG_ENGLISH} "Before installation, please uninstall the old version of Weasel.$\n$\nPress 'OK' to remove the old version, or 'Cancel' to abort installation."
 LangString SYSTEMVERSIONNOTOK ${LANG_ENGLISH} "Your system not supported, minimium system required: Windows 8.1!"
-LangString AUTONOTIFYUPDATE ${LANG_ENGLISH} "Show an update alert when a new version is found automatically?"
 
 ;--------------------------------
 
@@ -365,20 +362,11 @@ program_files:
   WriteRegStr HKLM "Software\Rime\Weasel\Updates" "CheckForUpdates" "1"
   SetRegView 32
 
-  IfSilent KeepUpdateNotification
-  MessageBox MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2 "$(AUTONOTIFYUPDATE)" IDYES EnableUpdateNotification
-  DisableUpdateNotification:
-  WriteRegStr HKCU "Software\Rime\Weasel\Updates" "ShowUpdateNotification" "0"
-  GoTo UpdatePreferenceDone
-  EnableUpdateNotification:
-  WriteRegStr HKCU "Software\Rime\Weasel\Updates" "ShowUpdateNotification" "1"
-  ; An explicit request for automatic alerts also enables their prerequisite.
-  WriteRegStr HKCU "Software\Rime\Weasel\Updates" "CheckForUpdates" "1"
-  GoTo UpdatePreferenceDone
-  KeepUpdateNotification:
+  ; Default to no update alert on first install; respect existing choices.
   ReadRegStr $R4 HKCU "Software\Rime\Weasel\Updates" "ShowUpdateNotification"
-  StrCmp $R4 "" DisableUpdateNotification UpdatePreferenceDone
-  UpdatePreferenceDone:
+  ${If} $R4 == ""
+    WriteRegStr HKCU "Software\Rime\Weasel\Updates" "ShowUpdateNotification" "0"
+  ${EndIf}
 
   ClearErrors
   ExecWait '"$INSTDIR\WeaselSetup.exe" $R2' $R3

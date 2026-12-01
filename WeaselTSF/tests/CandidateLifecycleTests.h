@@ -2,11 +2,27 @@
 // production. Only the Windows host, window operations, and IPC are modeled.
 namespace candidate_recovery {
 
+namespace weasel {
+constexpr int INLINE_PREEDIT_CAPABLE = 1;
+}
+
+constexpr IID IID_ITfUIElementMgr = {};
+struct Context {};
+struct Status {
+  bool composing = true;
+};
+struct CandidateStyle {
+  bool inline_preedit = false;
+  int client_caps = 0;
+};
+
 struct ITfUIElementMgr : RefCounted {
   BOOL allowWindow = TRUE;
   bool failBegin = false;
   int begins = 0;
   int ends = 0;
+  int updates = 0;
+  DWORD lastUpdated = 0;
   HRESULT BeginUIElement(void*, BOOL* show, DWORD* id) {
     ++begins;
     *show = allowWindow;
@@ -15,6 +31,11 @@ struct ITfUIElementMgr : RefCounted {
   }
   HRESULT EndUIElement(DWORD) {
     ++ends;
+    return S_OK;
+  }
+  HRESULT UpdateUIElement(DWORD id) {
+    ++updates;
+    lastUpdated = id;
     return S_OK;
   }
 };
@@ -29,16 +50,23 @@ struct ITfThreadMgr : RefCounted {
     (*result)->AddRef();
     return S_OK;
   }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** result) override {
+    ITfUIElementMgr* queried = nullptr;
+    const HRESULT hr = QueryInterface(&queried);
+    *result = queried;
+    return hr;
+  }
 };
 struct Window {
   bool exists = false;
   bool visible = false;
   int creates = 0;
-  int currentStyle = 0;
+  CandidateStyle currentStyle;
   std::function<void(size_t*, size_t*, bool*, bool*)> callback;
   auto& uiCallback() { return callback; }
   void SetUICallBack(decltype(callback) value) { callback = value; }
-  int& style() { return currentStyle; }
+  CandidateStyle& style() { return currentStyle; }
+  void Update(const Context&, const Status&) {}
 };
 class WeaselTSF;
 class CCandidateList : public RefCounted {
@@ -47,7 +75,7 @@ class CCandidateList : public RefCounted {
   WeaselTSF* _tsf;
   Window window;
   Window* _ui = &window;
-  int _style = 0;
+  CandidateStyle _style;
   bool _uiStarted = false;
   BOOL _pbShow = TRUE;
   DWORD uiid = 0;
@@ -55,6 +83,8 @@ class CCandidateList : public RefCounted {
   void EndUI();
   void Destroy();
   void DestroyAll();
+  void UpdateUI(const Context& ctx, const Status& status);
+  HRESULT _UpdateUIElement();
   void Show(BOOL show) { window.visible = show && window.exists; }
   void _MakeUIWindow() {
     window.exists = true;
@@ -71,6 +101,7 @@ class WeaselTSF : public RefCounted {
   com_ptr<ITfThreadMgr> manager = new ITfThreadMgr;
   com_ptr<CCandidateList> _cand = new CCandidateList(this);
   com_ptr<ITfComposition> _pComposition;
+  com_ptr<IUnknown> _compositionStartView;
   com_ptr<ITfContext> _pEditSessionContext;
   struct {
     bool composing = true;
@@ -80,8 +111,6 @@ class WeaselTSF : public RefCounted {
     void ClearComposition() { ++clears; }
   } m_client;
   BOOL _committed = FALSE;
-  DWORD _r19ProbeGeneration = 1;
-  bool _r19ProbePending = false;
   com_ptr<ITfThreadMgr> _GetThreadMgr() { return manager; }
   void HandleUICallback(size_t*, size_t*, bool*, bool*) {}
   STDMETHODIMP OnCompositionTerminated(TfEditCookie, ITfComposition*);
@@ -176,5 +205,26 @@ void Run() {
     service->_cand->EndUI();
   }
   std::cout << "PASS: host show policy and failed-begin retry remain intact\n";
+  for (BOOL selfDrawn : {FALSE, TRUE}) {
+    com_ptr<WeaselTSF> service = new WeaselTSF;
+    auto candidate = service->_cand;
+    auto manager = service->manager->manager;
+    manager->allowWindow = selfDrawn;
+    candidate->StartUI();
+
+    candidate->UpdateUI(Context{}, Status{true});
+    Check(candidate->window.visible == (selfDrawn != FALSE),
+          "candidate presentation did not follow the host's policy");
+    candidate->UpdateUI(Context{}, Status{false});
+    Check(!candidate->window.visible,
+          "candidate was left visible after composition ended");
+    Check(manager->updates == (selfDrawn ? 0 : 2),
+          "only host-drawn candidates should publish UI element updates");
+    if (!selfDrawn)
+      Check(manager->lastUpdated == candidate->uiid,
+            "host notification used the wrong UI element ID");
+    candidate->EndUI();
+  }
+  std::cout << "PASS: host notifications follow native candidate policy\n";
 }
 }  // namespace candidate_recovery

@@ -1,7 +1,6 @@
 #pragma once
 #include <WeaselIPCData.h>
 #include <WeaselUI.h>
-#include <WeaselUserSettings.h>
 #include "StandardLayout.h"
 #include "Layout.h"
 #include "GdiplusBlur.h"
@@ -30,6 +29,7 @@ class WeaselPanel
   MESSAGE_HANDLER(WM_CREATE, OnCreate)
   MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
   MESSAGE_HANDLER(WM_DPICHANGED, OnDpiChanged)
+  MESSAGE_HANDLER(WM_TIMER, OnWindowTimer)
   MESSAGE_HANDLER(weasel::UserSettingsChangedMessage(), OnUserSettingsChanged)
   MESSAGE_HANDLER(WM_MOUSEACTIVATE, OnMouseActivate)
   MESSAGE_HANDLER(WM_LBUTTONUP, OnLeftClickedUp)
@@ -43,6 +43,8 @@ class WeaselPanel
   LRESULT OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnDpiChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+  LRESULT OnWindowTimer(UINT, WPARAM wParam, LPARAM, BOOL& handled);
+  static constexpr UINT_PTR kFirstPositionTimer = 20121221;
   LRESULT OnUserSettingsChanged(UINT uMsg,
                                 WPARAM wParam,
                                 LPARAM lParam,
@@ -67,24 +69,14 @@ class WeaselPanel
   ~WeaselPanel();
 
   void MoveTo(RECT const& rc);
-  void Refresh();
+  void Refresh(bool firstCompositionFrame = false);
+  bool NeedsCompositionPosition() const { return m_needsCompositionPosition; }
+  void SetNeedsCompositionPosition(bool needed);
+  void PositionFirstCompositionFrame(const RECT& position);
   void ReloadUserSettings();
   void DoPaint(CDCHandle dc);
   bool GetIsReposition() { return m_istorepos; }
   void RedrawWindow();
-  void ShowAcrylicBackdrop();
-  void HideAcrylicBackdrop();
-  bool QueryAcrylicServer(DWORD& processId,
-                          DWORD& sessionId,
-                          DWORD& stage,
-                          DWORD& error) const {
-    processId = 0;
-    sessionId = 0;
-    stage = 11;  // No TSF pipe query callback installed.
-    error = ERROR_NOT_SUPPORTED;
-    return m_acrylicServerQuery &&
-           m_acrylicServerQuery(processId, sessionId, stage, error);
-  }
 
   static VOID CALLBACK OnTimer(_In_ HWND hwnd,
                                _In_ UINT uMsg,
@@ -105,12 +97,6 @@ class WeaselPanel
   void _CreateLayout();
   void _ResizeWindow();
   void _RepositionWindow(const bool& adj = false);
-  bool _UpdateAcrylicBackdropMode();
-  bool _CreateAcrylicBackdrop();
-  void _DestroyAcrylicBackdrop();
-  void _SyncAcrylicBackdrop();
-  void _UpdateAcrylicBackdropTheme();
-  bool _ShouldShowAcrylicBackdrop() const;
   bool _DrawPreedit(const Text& text, CDCHandle dc, const CRect& rc);
   bool _DrawPreeditBack(const Text& text, CDCHandle dc, const CRect& rc);
   bool _DrawCandidates(CDCHandle& dc, bool back = false);
@@ -136,12 +122,13 @@ class WeaselPanel
   weasel::Status& m_status;
   weasel::UIStyle& m_style;
   weasel::UIStyle& m_ostyle;
-  const bool& m_in_server;
-  const weasel::UI::AcrylicServerQuery& m_acrylicServerQuery;
+  weasel::UI& m_ui;
+  NativeCandidateAcrylic* m_acrylicAttached = nullptr;
+  weasel::AcrylicMaterialSettings m_acrylicMaterial;
+  void SetCandidateAcrylic(NativeCandidateAcrylic* acrylic);
 
   CRect m_inputPos;
-  CRect m_lastCaretPos;
-  bool m_hasLastCaretPos;
+  bool m_needsCompositionPosition = false;
   int m_offsetys[MAX_CANDIDATES_COUNT];  // offset y for candidates when
                                          // vertical layout over bottom
   int m_offsety_preedit;
@@ -165,7 +152,6 @@ class WeaselPanel
 
   CRect rcw;
   BYTE m_candidateCount;
-  BYTE m_lastCandidateCount;
 
   bool hide_candidates;
   bool m_sticky;
@@ -178,7 +164,4 @@ class WeaselPanel
   int m_hoverIndex = -1;
   HMONITOR m_hMonitor = NULL;
   bool m_redraw_by_monitor_change = false;
-  HWND m_acrylicBackdrop = NULL;
-  bool m_acrylicBackdropEnabled = false;
-  bool m_acrylicRequested = false;
 };

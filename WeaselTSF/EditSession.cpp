@@ -25,8 +25,7 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
       // synchronously, so the following state check starts a new TSF
       // composition instead of observing the old one.
       if (!_IsComposing()) {
-        _StartComposition(_pEditSessionContext,
-                          _fCUASWorkaroundEnabled && !config.inline_preedit);
+        _StartComposition(_pEditSessionContext);
       }
       _InsertText(_pEditSessionContext, commit);
       // Keep the candidate UI alive while the replacement composition is
@@ -39,8 +38,7 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
       _committed = FALSE;
     }
     if (_status.composing && (compositionEnded || !_IsComposing())) {
-      _StartComposition(_pEditSessionContext,
-                        _fCUASWorkaroundEnabled && !config.inline_preedit);
+      _StartComposition(_pEditSessionContext);
     } else if (!_status.composing && _IsComposing()) {
       _EndComposition(_pEditSessionContext, true);
     }
@@ -49,12 +47,7 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     }
   }
 
-  if (ok && !compositionEnded)
-    _UpdateCompositionWindow(_pEditSessionContext);
-  // Keep the existing candidate window alive during top-word input, but
-  // publish the new candidates in this key-down edit session. Positioning is
-  // still updated by the queued read session after the new composition is
-  // created.
+  // Publish replacement candidates in the same key-down edit session.
   _UpdateUI(*context, _status);
 
   return TRUE;

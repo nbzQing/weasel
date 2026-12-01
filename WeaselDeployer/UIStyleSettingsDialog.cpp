@@ -51,6 +51,11 @@ void EnsureAppearanceControls(HWND dialog) {
   if (!::GetDlgItem(dialog, IDC_APPEARANCE_ACRYLIC_LABEL))
     CreateControl(dialog, L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE,
                   IDC_APPEARANCE_ACRYLIC_LABEL);
+  if (!::GetDlgItem(dialog, IDC_ACRYLIC_ADJUST))
+    CreateControl(dialog, L"BUTTON",
+                  settings_navigation::LocalText(L"调整磨砂…", L"調整毛玻璃…",
+                                                 L"Adjust acrylic…"),
+                  BS_PUSHBUTTON | WS_TABSTOP, IDC_ACRYLIC_ADJUST);
   if (!::GetDlgItem(dialog, IDC_APPEARANCE_ACRYLIC_STATE))
     CreateControl(dialog, L"STATIC", L"", SS_RIGHT | SS_CENTERIMAGE,
                   IDC_APPEARANCE_ACRYLIC_STATE);
@@ -71,6 +76,96 @@ void EnsureAppearanceControls(HWND dialog) {
                   BS_AUTORADIOBUTTON | WS_TABSTOP, IDC_CUSTOM_PALETTE_TOGGLE);
 }
 
+class AcrylicMaterialDialog : public CDialogImpl<AcrylicMaterialDialog> {
+ public:
+  enum { IDD = IDD_ACRYLIC_MATERIAL };
+
+  explicit AcrylicMaterialDialog(weasel::AcrylicMaterialSettings material)
+      : material_(material) {}
+  weasel::AcrylicMaterialSettings material() const { return material_; }
+
+  BEGIN_MSG_MAP(AcrylicMaterialDialog)
+  MESSAGE_HANDLER(WM_INITDIALOG, OnInit)
+  MESSAGE_HANDLER(WM_HSCROLL, OnScroll)
+  MESSAGE_HANDLER(WM_CTLCOLORDLG, OnColor)
+  MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnColor)
+  COMMAND_ID_HANDLER(IDC_ACRYLIC_RESTORE, OnRestore)
+  COMMAND_ID_HANDLER(IDOK, OnClose)
+  COMMAND_ID_HANDLER(IDCANCEL, OnClose)
+  END_MSG_MAP()
+
+ private:
+  LRESULT OnInit(UINT, WPARAM, LPARAM, BOOL&) {
+    using settings_navigation::LocalText;
+    SetWindowTextW(
+        LocalText(L"调整磨砂", L"調整毛玻璃", L"Acrylic effect").c_str());
+    SetDlgItemTextW(
+        IDC_ACRYLIC_BLUR_LABEL,
+        LocalText(L"模糊程度", L"模糊程度", L"Blur amount").c_str());
+    SetDlgItemTextW(
+        IDC_ACRYLIC_TINT_LABEL,
+        LocalText(L"底色浓度", L"底色濃度", L"Tint opacity").c_str());
+    SetDlgItemTextW(
+        IDC_ACRYLIC_RESTORE,
+        LocalText(L"恢复默认", L"還原預設", L"Restore defaults").c_str());
+    SetDlgItemTextW(IDCANCEL, LocalText(L"取消", L"取消", L"Cancel").c_str());
+    SetDlgItemTextW(IDOK, LocalText(L"确定", L"確定", L"OK").c_str());
+    for (WORD id : {IDC_ACRYLIC_RESTORE, IDCANCEL, IDOK})
+      settings_navigation::StyleActionButton(m_hWnd, id);
+    for (WORD id : {IDC_ACRYLIC_BLUR, IDC_ACRYLIC_TINT}) {
+      SendDlgItemMessage(
+          id, TBM_SETRANGE, TRUE,
+          MAKELPARAM(0, weasel::AcrylicMaterialSettings::kMaxPercent));
+      SendDlgItemMessage(id, TBM_SETPAGESIZE, 0, 10);
+      settings_theme::ApplyNative(GetDlgItem(id));
+    }
+    Sync();
+    return TRUE;
+  }
+
+  LRESULT OnColor(UINT, WPARAM dc, LPARAM, BOOL&) {
+    const HDC context = reinterpret_cast<HDC>(dc);
+    ::SetTextColor(context, settings_theme::GetColor(COLOR_WINDOWTEXT));
+    ::SetBkMode(context, TRANSPARENT);
+    return reinterpret_cast<LRESULT>(settings_theme::GetBrush(COLOR_WINDOW));
+  }
+
+  LRESULT OnScroll(UINT, WPARAM, LPARAM, BOOL&) {
+    material_.blur =
+        static_cast<DWORD>(SendDlgItemMessage(IDC_ACRYLIC_BLUR, TBM_GETPOS));
+    material_.tint =
+        static_cast<DWORD>(SendDlgItemMessage(IDC_ACRYLIC_TINT, TBM_GETPOS));
+    ShowPercentages();
+    return 0;
+  }
+
+  LRESULT OnRestore(WORD, WORD, HWND, BOOL&) {
+    material_ = {};
+    Sync();
+    return 0;
+  }
+
+  LRESULT OnClose(WORD, WORD id, HWND, BOOL&) {
+    EndDialog(id);
+    return 0;
+  }
+
+  void Sync() {
+    SendDlgItemMessage(IDC_ACRYLIC_BLUR, TBM_SETPOS, TRUE, material_.blur);
+    SendDlgItemMessage(IDC_ACRYLIC_TINT, TBM_SETPOS, TRUE, material_.tint);
+    ShowPercentages();
+  }
+
+  void ShowPercentages() {
+    SetDlgItemTextW(IDC_ACRYLIC_BLUR_VALUE,
+                    (std::to_wstring(material_.blur) + L"%").c_str());
+    SetDlgItemTextW(IDC_ACRYLIC_TINT_VALUE,
+                    (std::to_wstring(material_.tint) + L"%").c_str());
+  }
+
+  weasel::AcrylicMaterialSettings material_;
+};
+
 void LayoutAppearancePage(HWND dialog) {
   using settings_navigation::MoveControl;
   MoveControl(dialog, IDC_RESTORE_APPEARANCE,
@@ -89,6 +184,8 @@ void LayoutAppearancePage(HWND dialog) {
               kPaletteCardTopDlu, kSettingsColumnWidthDlu,
               kPaletteCardHeightDlu);
   MoveControl(dialog, IDC_APPEARANCE_ACRYLIC_LABEL, 26, 21, 116, 12);
+  MoveControl(dialog, IDC_ACRYLIC_ADJUST, kSettingsCardRightDlu - 145, 18, 86,
+              18);
   MoveControl(dialog, IDC_APPEARANCE_ACRYLIC_STATE, kSettingsCardRightDlu - 52,
               21, 18, 12);
   MoveControl(dialog, IDC_ACRYLIC_ENABLED, kSettingsCardRightDlu - 30, 19, 20,
@@ -161,7 +258,8 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
   const auto user_settings = weasel::UserSettings::Load();
   settings_performance::Record("appearance.config", started);
   draft_.Load(settings_->ActiveAppearance(), user_settings.acrylic,
-              user_settings.appearance_theme_mode);
+              user_settings.appearance_theme_mode,
+              user_settings.acrylic_material);
   single_.fill(user_settings.appearance_theme_mode !=
                weasel::AppearanceThemeMode::FollowSystem);
   ::SetDlgItemTextW(m_hWnd, IDC_RESTORE_APPEARANCE,
@@ -193,6 +291,7 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
   settings_navigation::StyleActionButton(m_hWnd, IDC_RESTORE_APPEARANCE);
+  settings_navigation::StyleActionButton(m_hWnd, IDC_ACRYLIC_ADJUST);
   settings_navigation::StyleSegmentedToggle(
       m_hWnd, IDC_PALETTE_SCHEME_TAB,
       settings_navigation::ToggleState::Segment::Left);
@@ -379,6 +478,7 @@ void UIStyleSettingsDialog::FillThemeMode() {
 }
 
 void UIStyleSettingsDialog::RefreshMode(bool refresh_theme_mode) {
+  ::EnableWindow(GetDlgItem(IDC_ACRYLIC_ADJUST), draft_.acrylic());
   CheckDlgButton(IDC_ACRYLIC_ENABLED,
                  draft_.acrylic() ? BST_CHECKED : BST_UNCHECKED);
   ::SetDlgItemTextW(
@@ -698,6 +798,17 @@ LRESULT UIStyleSettingsDialog::OnEditor(WORD, WORD id, HWND, BOOL&) {
   return 0;
 }
 
+LRESULT UIStyleSettingsDialog::OnAdjustAcrylic(WORD, WORD, HWND, BOOL&) {
+  AcrylicMaterialDialog dialog(draft_.material());
+  if (dialog.DoModal(::GetAncestor(m_hWnd, GA_ROOT)) == IDOK &&
+      dialog.material() != draft_.material()) {
+    draft_.SetMaterial(dialog.material());
+    InvalidatePreviewCache();
+    RefreshPreview();
+  }
+  return 0;
+}
+
 LRESULT UIStyleSettingsDialog::OnReset(WORD, WORD, HWND, BOOL&) {
   if (custom_palette_visible_) {
     custom_palette_.ResetAll();
@@ -814,8 +925,12 @@ bool UIStyleSettingsDialog::ApplyChanges() {
   const auto before = weasel::UserSettings::Load();
   const bool change_material = desired != draft_.saved_acrylic();
   const bool change_theme = desired_theme != draft_.saved_theme_mode();
+  const bool change_acrylic_material =
+      draft_.material() != draft_.saved_material();
   weasel::UserSettingsStore store;
   const bool settings_saved =
+      (!change_acrylic_material ||
+       draft_.material().Save(store) == ERROR_SUCCESS) &&
       (!change_material || store.WriteBool(weasel::kAcrylicEnabledSetting,
                                            desired) == ERROR_SUCCESS) &&
       (!change_theme ||
@@ -829,6 +944,8 @@ bool UIStyleSettingsDialog::ApplyChanges() {
           custom_palette_.imported().schemes.empty()
               ? nullptr
               : &custom_palette_.imported())) {
+    if (change_acrylic_material)
+      before.acrylic_material.Save(store);
     if (change_material)
       store.WriteBool(weasel::kAcrylicEnabledSetting, before.acrylic);
     if (change_theme)
@@ -872,7 +989,8 @@ bool UIStyleSettingsDialog::ApplyChanges() {
   }
   const auto saved_settings = weasel::UserSettings::Load();
   draft_.Load(applied, saved_settings.acrylic,
-              saved_settings.appearance_theme_mode);
+              saved_settings.appearance_theme_mode,
+              saved_settings.acrylic_material);
   custom_palette_.Saved(applied);
   custom_palette_base_colors_ = applied;
   InvalidatePreviewCache();
@@ -1041,11 +1159,12 @@ bool UIStyleSettingsDialog::PrepareForDisplay() {
   const bool sources_changed = settings_->AppearanceSourcesChanged();
   if (!draft_.changed() && !custom_palette_.changed() &&
       (sources_changed || user.acrylic != draft_.saved_acrylic() ||
-       user.appearance_theme_mode != draft_.saved_theme_mode())) {
+       user.appearance_theme_mode != draft_.saved_theme_mode() ||
+       user.acrylic_material != draft_.saved_material())) {
     if (sources_changed && !settings_->LoadAppearance())
       return false;
     draft_.Load(settings_->ActiveAppearance(), user.acrylic,
-                user.appearance_theme_mode);
+                user.appearance_theme_mode, user.acrylic_material);
     InvalidatePreviewCache();
     RefreshMode();
   }
@@ -1059,6 +1178,7 @@ weasel::AppearancePreview UIStyleSettingsDialog::PreviewStyle(bool dark) {
   preview.dpi = weasel::AppearancePreviewCache::Dpi(m_hWnd);
   preview.dark = dark;
   preview.acrylic = draft_.acrylic();
+  preview.material = draft_.material();
   preview.horizontal = settings_->PreviewStyleBool("horizontal", false);
   auto scheme = draft_.current(preview.dark);
   if (scheme.empty()) {

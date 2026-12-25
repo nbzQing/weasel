@@ -35,6 +35,8 @@ $changed=@{
 'WeaselDeployer_1.exe'='Win32\WeaselDeployer.exe'
 }
 foreach($file in Get-ChildItem $base -File) {
+  # NSIS creates its own uninstaller. Newer 7-Zip versions also extract it.
+  if ($file.Name -eq 'uninstall.exe') {continue}
   $rel=$file.Name
   if($changed.ContainsKey($rel)){
     $src=Join-Path "$repo\output" $changed[$rel]
@@ -134,6 +136,16 @@ foreach($icon in $icons){
 }
 foreach($file in $files){
   $rel=$file.FullName.Substring($base.Length+1)
+  if ($rel -eq 'uninstall.exe') {
+    # This entry is generated from the current uninstall section, not copied
+    # from the official installer. Require a distinct, nonempty output.
+    $generated=Get-Item -LiteralPath "$verify\uninstall.exe" -ErrorAction Stop
+    if ($generated.Length -le 0 -or
+        (Get-FileHash -LiteralPath $generated.FullName).Hash -eq (Get-FileHash -LiteralPath $file.FullName).Hash) {
+      throw 'Missing or unchanged NSIS uninstaller'
+    }
+    continue
+  }
   $expected=if($rel -eq 'data\default.yaml'){"$dest\data\default.yaml"}elseif($changed.ContainsKey($rel)){Join-Path "$repo\output" $changed[$rel]}else{$file.FullName}
   if((Get-FileHash -LiteralPath $expected).Hash -ne (Get-FileHash -LiteralPath "$verify\$rel").Hash){throw "mismatch $rel"}
 }

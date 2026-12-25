@@ -22,6 +22,7 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
                      HINSTANCE /*hPrevInstance*/,
                      LPTSTR lpstrCmdLine,
                      int nCmdShow) {
+  LoadWeaselLogLevelFromRegistry();
   LANGID langId = get_language_id();
   SetThreadUILanguage(langId);
   SetThreadLocale(langId);
@@ -84,7 +85,8 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     return 0;
   }
 
-  if (!wcscmp(L"/update", lpstrCmdLine)) {
+  const bool check_updates = !wcscmp(L"/update", lpstrCmdLine);
+  if (check_updates) {
     weasel::Client client;
     if (client.Connect()) {
       client.TrayCommand(ID_WEASELTRAY_CHECKUPDATE);
@@ -118,26 +120,21 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
 
   int nRet = 0;
   try {
+    LOG(INFO) << "constructing WeaselServerApp";
     WeaselServerApp app;
     RegisterApplicationRestart(NULL, 0);
-    nRet = app.Run(!wcscmp(L"/update", lpstrCmdLine));
-  } catch (...) {
-    // bad luck...
+    LOG(INFO) << "starting WeaselServerApp";
+    nRet = app.Run(check_updates);
+    LOG(INFO) << "WeaselServerApp::Run returned: " << nRet;
+  } catch (DWORD error) {
+    LOG(ERROR) << "WeaselServer failed with Win32 error: " << error;
     nRet = -1;
-  }
-
-  // B.2b lifecycle policy v2: the app and its candidate HWNDs are gone.
-  // Finish the helper-owned system queue while COM and WTL are still alive.
-  // GetModuleHandle does not load the helper on fallback-only runs.
-  if (HMODULE helper = ::GetModuleHandleW(L"WeaselAcrylicAppSdk.dll")) {
-    using ShutdownThreadFn = HRESULT(WINAPI*)(DWORD);
-    auto shutdownThread = reinterpret_cast<ShutdownThreadFn>(
-        ::GetProcAddress(helper, "WeaselAcrylicAppSdkShutdownThread"));
-    if (shutdownThread && FAILED(shutdownThread(5000))) {
-      ::OutputDebugStringW(
-          L"Weasel Acrylic: UI-thread shutdown did not complete; "
-          L"helper kept loaded until process exit.\n");
-    }
+  } catch (const std::exception& ex) {
+    LOG(ERROR) << "WeaselServer failed with exception: " << ex.what();
+    nRet = -1;
+  } catch (...) {
+    LOG(ERROR) << "WeaselServer failed with unknown exception";
+    nRet = -1;
   }
 
   _Module.Term();

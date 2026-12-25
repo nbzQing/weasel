@@ -1,12 +1,9 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 class UIStyleSettings;
-namespace weasel {
-enum class ColorSchemeTarget;
-}
-namespace settings_navigation {
-enum class Page;
-}
 
 class Configurator {
  public:
@@ -14,15 +11,8 @@ class Configurator {
 
   void Initialize();
   int Run(bool installing);
-  int ConfigureColorScheme(weasel::ColorSchemeTarget target);
-  int ConfigureFonts();
-  int ConfigureLayoutEffects();
-  int ConfigureStatusIcons();
-  int UpdateWorkspace(bool report_errors = false,
-                      bool install_bundled_scheme = true);
+  int UpdateWorkspace(bool report_errors = false);
   int DictManagement();
+  int DictManagement(const std::vector<std::wstring>& args);
   int SyncUserData();
-
- private:
-  int ConfigureSettings(settings_navigation::Page initial_page);
 };

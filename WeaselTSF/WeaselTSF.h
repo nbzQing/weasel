@@ -1,14 +1,13 @@
 #pragma once
 
 #include "Globals.h"
+#include "CompositionAnchor.h"
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
 
 class CCandidateList;
 class CLangBarItemButton;
 class CCompartmentEventSink;
-class CGetTextExtentEditSession;
-class CStartCompositionEditSession;
 
 class WeaselTSF : public ITfTextInputProcessorEx,
                   public ITfThreadMgrEventSink,
@@ -23,14 +22,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
  public:
   WeaselTSF();
   ~WeaselTSF();
-
-  // The UI may inspect, but never reconnect or send through, the active pipe.
-  bool QueryAcrylicServer(DWORD& processId,
-                          DWORD& sessionId,
-                          DWORD& stage,
-                          DWORD& error) const {
-    return m_client.QueryConnectedServer(processId, sessionId, stage, error);
-  }
 
   /* IUnknown */
   STDMETHODIMP QueryInterface(REFIID riid, void** ppvObject);
@@ -120,7 +111,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   HRESULT _SetCompartmentDWORD(const DWORD& value, const GUID guid);
 
   /* Composition */
-  void _StartComposition(com_ptr<ITfContext> pContext);
+  void _StartComposition(com_ptr<ITfContext> pContext,
+                         BOOL fCUASWorkaroundEnabled);
   void _EndComposition(com_ptr<ITfContext> pContext,
                        BOOL clear,
                        BOOL endUI = TRUE);
@@ -130,21 +122,16 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _IsComposing();
   BOOL _IsCurrentComposition(ITfComposition* pComposition);
   void _SetComposition(com_ptr<ITfComposition> pComposition);
-  void _SetCompositionPosition(const RECT& rc,
-                               bool fromComposition,
-                               bool firstFrameConflict = false);
-  bool _NeedsCompositionPosition() const;
+  void _SetCompositionPosition(RECT rc, bool enhanced);
   BOOL _UpdateCompositionWindow(com_ptr<ITfContext> pContext);
+  // Publish UI data after the composition position has been updated.
+  void _FlushPendingUI();
   void _FinalizeComposition();
   void _AbortComposition(bool clear = true);
 
   /* Language bar */
   HWND _GetFocusedContextWindow();
   void _HandleLangBarMenuSelect(UINT wID);
-  weasel::QuickSwitchSnapshot _GetQuickSwitches();
-  bool _SelectQuickSwitch(const weasel::QuickSwitchSnapshot& snapshot,
-                          int schema_index,
-                          int state);
 
   /* IPC */
   bool _EnsureServerConnected();
@@ -159,8 +146,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* Display Attribute */
   void _ClearCompositionDisplayAttributes(TfEditCookie ec,
-                                          _In_ ITfContext* pContext,
-                                          _In_ ITfRange* pRangeComposition);
+                                          _In_ ITfContext* pContext);
   BOOL _SetCompositionDisplayAttributes(TfEditCookie ec,
                                         _In_ ITfContext* pContext,
                                         ITfRange* pRangeComposition);
@@ -197,7 +183,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _InitLanguageBar();
   void _UninitLanguageBar();
   void _UpdateLanguageBar(weasel::Status stat);
-  void _UpdateCapsLockState(bool enabled);
   void _ShowLanguageBar(BOOL show);
   void _EnableLanguageBar(BOOL enable);
 
@@ -231,11 +216,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   com_ptr<CCompartmentEventSink> _pKeyboardCompartmentSink;
   com_ptr<CCompartmentEventSink> _pConvertionCompartmentSink;
 
-  friend class CGetTextExtentEditSession;
-  friend class CStartCompositionEditSession;
   com_ptr<ITfComposition> _pComposition;
-  com_ptr<ITfContextView> _compositionStartView;
-  RECT _compositionStartExtent{};
+  weasel::CompositionAnchor _anchor;
 
   com_ptr<CLangBarItemButton> _pLangBarButton;
 
@@ -244,7 +226,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   LONG _cRef;  // COM ref count
 
   /* CUAS Candidate Window Position Workaround */
-  BOOL _fCUASWorkaroundTested;
+  BOOL _fCUASWorkaroundTested, _fCUASWorkaroundEnabled;
 
   /* Weasel Related */
   weasel::Client m_client;
@@ -258,4 +240,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _async_edit = false;
   BOOL _committed = false;
   BOOL _isToOpenClose = false;
+  std::shared_ptr<weasel::Context> _pendingUIContext;
+  weasel::Status _pendingUIStatus;
+  bool _hasPendingUI = false;
 };

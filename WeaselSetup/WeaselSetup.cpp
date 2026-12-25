@@ -23,6 +23,7 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
                      int /*nCmdShow*/) {
   HRESULT hRes = ::CoInitialize(NULL);
   ATLASSERT(SUCCEEDED(hRes));
+  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
 
   AtlInitCommonControls(
       ICC_BAR_CLASSES);  // add flags to support other controls
@@ -76,23 +77,28 @@ static int CustomInstall(bool installing) {
     ret = RegQueryValueEx(hKey, L"Profile", NULL, &type, (LPBYTE)value, &len);
     if (ret == ERROR_SUCCESS && type == REG_SZ && value[0] != L'\0') {
       profile = value;
+      if (installing)
+        silent = true;
     } else {
       len = sizeof(data);
       ret = RegQueryValueEx(hKey, L"Hant", NULL, &type, (LPBYTE)&data, &len);
       if (ret == ERROR_SUCCESS && type == REG_DWORD) {
         profile = (data != 0) ? L"hant" : L"hans";
+        if (installing)
+          silent = true;
       }
     }
     RegCloseKey(hKey);
   }
-  bool _has_installed = has_installed();
+  bool _has_installed = !installing && has_installed();
   if (!silent) {
     InstallOptionsDialog dlg;
     dlg.installed = _has_installed;
     dlg.profile = profile;
     dlg.user_dir = user_dir;
     if (IDOK != dlg.DoModal()) {
-      return 1;  // aborted by user, including interactive reinstalls
+      if (!installing)
+        return 1;  // aborted by user
     } else {
       profile = dlg.profile;
       user_dir = dlg.user_dir;
@@ -141,7 +147,7 @@ static int CustomInstall(bool installing) {
                     NULL, SW_SHOWNORMAL);
       Sleep(500);
       ShellExecuteW(NULL, NULL, (dir + L"\\WeaselDeployer.exe").c_str(),
-                    L"/deploy", NULL, SW_SHOWNORMAL);
+                    L"/deploy", NULL, SW_HIDE);
     });
     th.detach();
     MSG_BY_IDS(IDS_STR_MODIFY_SUCCESS_INFO, IDS_STR_MODIFY_SUCCESS_CAP,

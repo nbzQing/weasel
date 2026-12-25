@@ -1,10 +1,5 @@
 name: Update Appcast
 on:
-  push:
-    branches: [master]
-    paths:
-      - .github/workflows/update-appcast.yml
-      - tools/New-Appcast.ps1
   release:
     types: [published, prereleased]
   workflow_dispatch:
@@ -39,10 +34,21 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0 -or -not $release) { throw 'Unable to read the published release.' }
           $installer = $release.assets | Where-Object {
-            $_.name -match '^weasel-official-0\.17\.4-custom-0\.17\.4\.[0-9]+(?:\.[0-9a-f]{7,40})?-installer\.exe$'
+            $_.name -match '^weasel-official-(0\.17\.4|0\.18\.0)-custom-\1\.[0-9]+(?:\.[0-9a-f]{7,40})?-installer\.exe$'
           } | Select-Object -First 1
           if (-not $installer) { throw 'The release has no compatible installer.' }
           .\tools\New-Appcast.ps1 -Version $release.tagName -InstallerName $installer.name -InstallerSize $installer.size
+          if ($release.assets.name -contains 'appcast.xml') {
+            gh release download $release.tagName --repo $env:GITHUB_REPOSITORY --pattern appcast.xml
+            if ($LASTEXITCODE) { throw 'Cannot read the existing feed.' }
+            [xml]$old = Get-Content appcast.xml -Raw
+            [xml]$new = Get-Content output/archives/appcast.xml -Raw
+            if ($old.rss.channel.item.enclosure.OuterXml -eq $new.rss.channel.item.enclosure.OuterXml -and
+                $old.rss.channel.item.releaseNotesLink -eq $new.rss.channel.item.releaseNotesLink) {
+              Write-Host 'Verified the existing updater feed.'
+              return
+            }
+          }
           gh release upload $release.tagName .\output\archives\appcast.xml --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Unable to attach the updater feed.' }
           $verified = gh release view $release.tagName --repo $env:GITHUB_REPOSITORY --json assets | ConvertFrom-Json

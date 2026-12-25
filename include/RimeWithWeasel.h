@@ -6,7 +6,6 @@
 #include <mutex>
 
 #include <rime_api.h>
-#include <WeaselPaletteCatalog.h>
 
 struct CaseInsensitiveCompare {
   bool operator()(const std::string& str1, const std::string& str2) const {
@@ -34,6 +33,12 @@ struct SessionStatus {
 };
 typedef std::map<DWORD, SessionStatus> SessionStatusMap;
 typedef DWORD WeaselSessionId;
+
+void LoadWeaselUIStyle(RimeConfig* config,
+                       weasel::UIStyle& style,
+                       bool initialize = true,
+                       const std::string& color_scheme = std::string());
+
 class RimeWithWeaselHandler : public weasel::RequestHandler {
  public:
   RimeWithWeaselHandler(weasel::UI* ui);
@@ -62,12 +67,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void SetOption(WeaselSessionId ipc_id,
                          const std::string& opt,
                          bool val);
-  weasel::QuickSwitchSnapshot GetQuickSwitches(DWORD session_id = 0) override;
-  bool SelectQuickSwitch(const weasel::QuickSwitchSnapshot& snapshot,
-                         int schema_index,
-                         int state) override;
   virtual void UpdateColorTheme(BOOL darkMode);
-  void RefreshUserSettings() override;
 
   void OnUpdateUI(std::function<void()> const& cb);
 
@@ -75,8 +75,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void _Setup();
   bool _IsDeployerRunning();
   void _UpdateUI(WeaselSessionId ipc_id);
-  void _ApplyModeColorScheme(weasel::UIStyle& style);
-  void _LoadPaletteSources(RimeConfig* config);
   void _LoadSchemaSpecificSettings(WeaselSessionId ipc_id,
                                    const std::string& schema_id);
   void _LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
@@ -106,7 +104,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   AppOptionsByAppName m_app_options;
   weasel::UI* m_ui;  // reference
   DWORD m_active_session;
-  DWORD m_last_input_session = 0;
   bool m_disabled;
   std::string m_last_schema_id;
   std::string m_last_app_name;
@@ -126,10 +123,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   static std::mutex m_notifier_mutex;
   SessionStatusMap m_session_status_map;
   bool m_current_dark_mode;
-  bool m_current_acrylic = true;
-  std::string m_mode_color_scheme;
-  std::string m_mode_palette_source;
-  weasel::PaletteCatalog m_palette_catalog;
   bool m_global_ascii_mode;
   int m_show_notifications_time;
   DWORD m_pid;

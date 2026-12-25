@@ -1,0 +1,16 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# rime配置的部署位置：
+# ~/.local/share/fcitx5/rime 或者 ~/.config/ibus/rime  (Linux)
+# ~/Library/Rime  (Mac OS)
+# %APPDATA%\Rime  (Windows)
+#
+#
+---
+name: wanxiang_custom
+version: "LTS"
+sort: by_weight  #字典初始排序，可選original或by_weight
+use_preset_vocabulary: false
+# my_dicts/other_emoji 由 direct_emoji.dict.yaml 单独导入。
+...

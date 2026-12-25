@@ -18,21 +18,18 @@ global_ascii: false
 style:
   antialias_mode: default
   ascii_tip_follow_cursor: false
-  color_scheme: Fluent_light
-  color_scheme_dark: Fluent_dark
-  color_scheme_acrylic: Fluent_light
-  color_scheme_acrylic_dark: Fluent_dark
+  color_scheme: aqua
   font_face: Microsoft YaHei
   label_font_face: Microsoft YaHei
   comment_font_face: Microsoft YaHei
-  font_point: 11
-  label_font_point: 9
-  comment_font_point: 10
+  font_point: 14
+  label_font_point: 14
+  comment_font_point: 14
   candidate_abbreviate_length: 0
   click_to_capture: false
   horizontal: false
   fullscreen: false
-  inline_preedit: true
+  inline_preedit: false
   preedit_type: composition
   display_tray_icon: false
   label_format: "%s."
@@ -45,37 +42,26 @@ style:
   vertical_text_with_wrap: false
   layout:
     align_type: center
-    max_width: 0 #set 0 to disable max width
-    min_width: 130
+    max_width: 0	#set 0 to disable max width
+    min_width: 160
     min_height: 0
-    max_height: 0 #set 0 to disable max height
-    border_width: 1
-    margin_x: 11
-    margin_y: 7
-    spacing: 5
-    candidate_spacing: 6
-    hilite_spacing: 5
-    hilite_padding: 5
-    hilite_padding_x: 8
-    hilite_padding_y: 4
-    round_corner: 8   #别名 hilited_corner_radius
-    corner_radius: 11
-    shadow_radius: 6
-    shadow_offset_x: 0
-    shadow_offset_y: 2
+    max_height: 0	#set 0 to disable max height
+    border_width: 3
+    margin_x: 12
+    margin_y: 12
+    spacing: 10
+    candidate_spacing: 5
+    hilite_spacing: 4
+    hilite_padding: 2
+    round_corner: 4   #别名 hilited_corner_radius
+    corner_radius: 4
+    shadow_radius: 0
+    shadow_offset_x: 4
+    shadow_offset_y: 4
     linespacing: 0 # percentage of font point, 0 to disable
     baseline: 0 # percentage of font point, 0 to disable
 
-# A palette group is a pair of explicit scheme IDs, not a name suffix rule.
-color_scheme_groups:
-  Fluent:
-    name: Fluent
-    light: Fluent_light
-    dark: Fluent_dark
-
 preset_color_schemes:
-  Fluent_dark: {author: Weasel Acrylic, back_color: 0x2C2C2CFF, border_color: 0x505050FF, candidate_back_color: 0x00000000, candidate_text_color: 0xF2F2F2FF, color_format: rgba, comment_text_color: 0xB0B0B0FF, hilited_back_color: 0x00000000, hilited_candidate_back_color: 0x424242FF, hilited_candidate_border_color: 0x00000000, hilited_candidate_text_color: 0xFFFFFFFF, hilited_comment_text_color: 0xD0D0D0FF, hilited_label_color: 0x60CDFFFF, hilited_mark_color: 0x60CDFFFF, hilited_text_color: 0xFFFFFFFF, label_color: 0xB0B0B0FF, name: "Fluent 11 Dark", shadow_color: 0x00000055, text_color: 0xF5F5F5FF}
-  Fluent_light: {author: Weasel Acrylic, back_color: 0xF9F9F9FF, border_color: 0xD5D5D5FF, candidate_back_color: 0x00000000, candidate_text_color: 0x202020FF, color_format: rgba, comment_text_color: 0x686868FF, hilited_back_color: 0x00000000, hilited_candidate_back_color: 0xE5E5E5FF, hilited_candidate_border_color: 0x00000000, hilited_candidate_text_color: 0x111111FF, hilited_comment_text_color: 0x505050FF, hilited_label_color: 0x0067C0FF, hilited_mark_color: 0x0067C0FF, hilited_text_color: 0x111111FF, label_color: 0x686868FF, name: "Fluent 11 Light", shadow_color: 0x00000028, text_color: 0x202020FF}
   aqua:
     name: 碧水／Aqua
     author: 佛振 <chen.sst@gmail.com>

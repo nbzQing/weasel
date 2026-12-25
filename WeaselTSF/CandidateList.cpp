@@ -209,7 +209,7 @@ void CCandidateList::UpdateUI(const Context& ctx, const Status& status) {
   /// if it is owned by active view window
   //_UpdateOwner();
   _ui->Update(ctx, status);
-  if (_pbShow == FALSE)
+  if (_uiStarted)
     _UpdateUIElement();
 
   if (status.composing)
@@ -222,22 +222,18 @@ void CCandidateList::UpdateStyle(const UIStyle& sty) {
   _ui->style() = sty;
 }
 
-void CCandidateList::UpdateInputPosition(const RECT& rc,
-                                         bool fromComposition,
-                                         bool firstFrameConflict) {
-  _ui->UpdateInputPosition(rc, fromComposition, firstFrameConflict);
+void CCandidateList::UpdateInputPosition(RECT const& rc) {
+  _ui->UpdateInputPosition(rc);
 }
 
 void CCandidateList::Destroy() {
-  // A host can terminate the TSF composition before focus is lost. End the
-  // UI lifecycle even when there is no composition left for Abort to end.
-  EndUI();
+  // EndUI();
   Show(FALSE);
   _DisposeUIWindow();
 }
 
 void CCandidateList::DestroyAll() {
-  EndUI();
+  // EndUI();
   Show(FALSE);
   _DisposeUIWindowAll();
 }
@@ -310,14 +306,19 @@ void CCandidateList::StartUI() {
                               bool* const next, bool* const scroll_next) {
       _tsf->HandleUICallback(sel, hov, next, scroll_next);
     });
-  const HRESULT beginHr = pUIElementMgr->BeginUIElement(this, &_pbShow, &uiid);
-  if (FAILED(beginHr))
+  if (FAILED(pUIElementMgr->BeginUIElement(this, &_pbShow, &uiid)))
     return;
   _uiStarted = true;
   // pUIElementMgr->UpdateUIElement(uiid);
   if (_pbShow) {
     _ui->style() = _style;
     _MakeUIWindow();
+    if (!_ui_warmed_up && _ui->hwnd() != nullptr) {
+      // Warm up render resources before first visible paint in TSF path.
+      _ui->Refresh();
+      _ui->Hide();
+      _ui_warmed_up = true;
+    }
   }
 }
 
@@ -329,9 +330,9 @@ void CCandidateList::EndUI() {
   if (pThreadMgr) {
     com_ptr<ITfUIElementMgr> emgr;
     auto hr = pThreadMgr->QueryInterface(&emgr);
-    // Losing access to the host manager must not leave a destroyed window
-    // marked as started, preventing the next StartUI from recreating it.
-    if (SUCCEEDED(hr) && emgr != NULL)
+    if (FAILED(hr))
+      return;
+    if (emgr != NULL)
       emgr->EndUIElement(uiid);
   }
   _uiStarted = false;
@@ -357,10 +358,12 @@ void CCandidateList::_DisposeUIWindowAll() {
 
   // call _ui->Destroy(true) to clean resources
   _ui->Destroy(true);
+  _ui_warmed_up = false;
 }
 
 void CCandidateList::_MakeUIWindow() {
-  _ui->Create(_GetActiveWnd(), true);
+  HWND p = _GetActiveWnd();
+  _ui->Create(p);
 }
 
 void WeaselTSF::_UpdateUI(const Context& ctx, const Status& status) {

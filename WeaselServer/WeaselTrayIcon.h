@@ -1,10 +1,8 @@
 #pragma once
 #include <WeaselUI.h>
 #include <WeaselIPC.h>
-#include <WeaselQuickSwitchMenu.h>
 #include "SystemTraySDK.h"
 
-#include <atomic>
 #include <condition_variable>
 #include <mutex>
 
@@ -20,24 +18,27 @@ struct WeaselTrayIconState {
       : valid(false),
         display_tray_icon(false),
         disabled(false),
-        ascii_mode(false),
-        caps_lock(false) {}
+        ascii_mode(false) {}
 
   static WeaselTrayIconState From(const weasel::UIStyle& style,
                                   const weasel::Status& status) {
     WeaselTrayIconState state;
     state.valid = true;
+    state.schema_id = status.schema_id;
     state.display_tray_icon = style.display_tray_icon;
     state.disabled = status.disabled;
     state.ascii_mode = status.ascii_mode;
-    state.schema_id = status.schema_id;
+    state.current_zhung_icon = style.current_zhung_icon;
+    state.current_ascii_icon = style.current_ascii_icon;
     return state;
   }
 
   bool operator==(const WeaselTrayIconState& rhs) const {
     return valid == rhs.valid && display_tray_icon == rhs.display_tray_icon &&
-           disabled == rhs.disabled && ascii_mode == rhs.ascii_mode &&
-           caps_lock == rhs.caps_lock && schema_id == rhs.schema_id;
+           schema_id == rhs.schema_id && disabled == rhs.disabled &&
+           ascii_mode == rhs.ascii_mode &&
+           current_zhung_icon == rhs.current_zhung_icon &&
+           current_ascii_icon == rhs.current_ascii_icon;
   }
 
   bool operator!=(const WeaselTrayIconState& rhs) const {
@@ -48,8 +49,9 @@ struct WeaselTrayIconState {
   bool display_tray_icon;
   bool disabled;
   bool ascii_mode;
-  bool caps_lock;
   std::wstring schema_id;
+  std::wstring current_zhung_icon;
+  std::wstring current_ascii_icon;
 };
 
 class WeaselTrayIcon : public CSystemTray {
@@ -58,13 +60,10 @@ class WeaselTrayIcon : public CSystemTray {
     INITIAL,
     ZHUNG,
     ASCII,
-    ZHUNG_CAPS,
-    ASCII_CAPS,
     DISABLED,
   };
 
   WeaselTrayIcon(weasel::UI& ui);
-  ~WeaselTrayIcon();
 
   BOOL Create(HWND hTargetWnd);
 
@@ -75,26 +74,19 @@ class WeaselTrayIcon : public CSystemTray {
 
   // Runs on the server message thread (no g_api_mutex held).
   void ApplyRefresh();
-  void ReloadSettings();
-  void SetCapsLockState(bool enabled);
-  void SetQuickSwitchCallbacks(
-      std::function<weasel::QuickSwitchSnapshot()> snapshot,
-      std::function<bool(const weasel::QuickSwitchSnapshot&, int, int)> select);
-  bool HandleQuickSwitchCommand(UINT id);
 
  protected:
   virtual void CustomizeMenu(HMENU hMenu);
 
-  void Refresh(const WeaselTrayIconState& state, bool force = false);
+  void Refresh(const WeaselTrayIconState& state);
 
   weasel::UIStyle& m_style;
   weasel::Status& m_status;
   WeaselTrayMode m_mode;
-  std::wstring m_schema_id;
+  bool m_caps = false;
+  std::wstring m_schema_zhung_icon;
+  std::wstring m_schema_ascii_icon;
   bool m_disabled;
-  std::atomic<bool> m_caps_lock;
-  WeaselTrayIconState m_last_state;
-  ULONG_PTR m_graphics_token = 0;
 
   // Guarded by m_state_mutex.
   bool m_refresh_enabled = true;
@@ -103,8 +95,4 @@ class WeaselTrayIcon : public CSystemTray {
   WeaselTrayIconState m_pending_state;
   std::mutex m_state_mutex;
   std::condition_variable m_state_cv;
-  weasel::QuickSwitchMenu m_quick_menu;
-  std::function<weasel::QuickSwitchSnapshot()> m_switch_snapshot;
-  std::function<bool(const weasel::QuickSwitchSnapshot&, int, int)>
-      m_switch_select;
 };

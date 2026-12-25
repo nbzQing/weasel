@@ -6,11 +6,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^0\.17\.4\.[0-9]+$') {
-  throw 'The appcast version must be a four-part Weasel version.'
+if ($Version -notmatch '^(0\.17\.4|0\.18\.0)\.[0-9]+$') {
+  throw 'Unsupported Weasel version.'
 }
-if ($InstallerName -notmatch '^weasel-official-0\.17\.4-custom-(0\.17\.4\.[0-9]+)(?:\.[0-9a-f]{7,40})?-installer\.exe$' -or
-    $Matches[1] -ne $Version -or
+$prefix = [regex]::Escape("weasel-official-$($Matches[1])-custom-$Version")
+if ($InstallerName -cnotmatch ('^' + $prefix + '(?:\.[0-9a-f]{7,40})?-installer\.exe$') -or
     $InstallerSize -le 0) {
   throw 'The appcast installer name, version, or size is invalid.'
 }

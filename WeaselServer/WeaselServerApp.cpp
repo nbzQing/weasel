@@ -1,13 +1,12 @@
 #include "stdafx.h"
 #include "WeaselServerApp.h"
 #include <filesystem>
-#include <atlstr.h>
-#include <WeaselUserSettings.h>
 
 WeaselServerApp::WeaselServerApp()
     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
       tray_icon(m_ui) {
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
+  LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
   SetupMenuHandlers();
 }
@@ -15,10 +14,15 @@ WeaselServerApp::WeaselServerApp()
 WeaselServerApp::~WeaselServerApp() {}
 
 int WeaselServerApp::Run(bool manual_update) {
-  if (!m_server.Start())
+  LOG(INFO) << "starting IPC server window";
+  if (!m_server.Start()) {
+    LOG(ERROR) << "failed to start IPC server window";
     return -1;
+  }
+  LOG(INFO) << "IPC server window started";
 
-  win_sparkle_set_appcast_url(kAppcastUrl);
+  win_sparkle_set_appcast_url(
+      "https://github.com/nbzQing/weasel/releases/latest/download/appcast.xml");
   win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
   if (GetThreadUILanguage() ==
       MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
@@ -31,33 +35,32 @@ int WeaselServerApp::Run(bool manual_update) {
   win_sparkle_init();
   if (manual_update)
     check_update();
-  m_ui.Create(m_server.GetHWnd());
+  LOG(INFO) << "creating candidate UI";
+  if (!m_ui.Create(m_server.GetHWnd())) {
+    LOG(ERROR) << "failed to create candidate UI";
+    return -1;
+  }
+  LOG(INFO) << "candidate UI created";
 
+  LOG(INFO) << "initializing Rime handler";
   m_handler->Initialize();
+  LOG(INFO) << "Rime handler initialized";
   m_handler->OnUpdateUI([this]() { tray_icon.RequestRefresh(); });
 
-  tray_icon.Create(m_server.GetHWnd());
-  tray_icon.SetQuickSwitchCallbacks(
-      [this] { return m_server.GetQuickSwitches(); },
-      [this](const weasel::QuickSwitchSnapshot& snapshot, int group,
-             int state) {
-        return m_server.SelectQuickSwitch(snapshot, group, state);
-      });
-  m_server.SetDynamicMenuHandler(
-      [this](UINT id) { return tray_icon.HandleQuickSwitchCommand(id); });
+  LOG(INFO) << "creating tray icon";
+  if (!tray_icon.Create(m_server.GetHWnd()))
+    LOG(ERROR) << "failed to create tray icon";
+  else
+    LOG(INFO) << "tray icon created";
   m_server.SetTrayRefreshCallback([this]() { tray_icon.ApplyRefresh(); });
-  m_server.SetSettingsChangedCallback([this]() {
-    m_ui.ReloadUserSettings();
-    tray_icon.ReloadSettings();
-  });
-  m_server.SetCapsLockStateCallback(
-      [this](bool enabled) { tray_icon.SetCapsLockState(enabled); });
   tray_icon.RequestRefresh();
 
-  execute_hidden(install_dir() / L"WeaselDeployer.exe",
-                 L"/package-update-check");
-
+  LOG(INFO) << "entering IPC message loop";
+  ShellExecuteW(nullptr, L"open",
+                (install_dir() / L"WeaselSettings.exe").c_str(),
+                L"/package-update-check", nullptr, SW_HIDE);
   int ret = m_server.Run();
+  LOG(INFO) << "IPC message loop returned: " << ret;
 
   tray_icon.DisableRefresh();
   m_handler->Finalize();
@@ -77,7 +80,7 @@ void WeaselServerApp::SetupMenuHandlers() {
                                     std::wstring(L"/deploy")));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SETTINGS,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/input")));
+      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_DICT_MANAGEMENT,
       std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
@@ -91,18 +94,6 @@ void WeaselServerApp::SetupMenuHandlers() {
   m_server.AddMenuHandler(ID_WEASELTRAY_FORUM,
                           std::bind(open, L"https://rime.im/discuss/"));
   m_server.AddMenuHandler(ID_WEASELTRAY_CHECKUPDATE, check_update);
-  m_server.AddMenuHandler(ID_WEASELTRAY_ACRYLIC_COLOR,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
-                                    std::wstring(L"/acrylic-color")));
-  m_server.AddMenuHandler(ID_WEASELTRAY_NORMAL_COLOR,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
-                                    std::wstring(L"/normal-color")));
-  m_server.AddMenuHandler(ID_WEASELTRAY_ACRYLIC_COLOR_DARK,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
-                                    std::wstring(L"/acrylic-color-dark")));
-  m_server.AddMenuHandler(ID_WEASELTRAY_NORMAL_COLOR_DARK,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
-                                    std::wstring(L"/normal-color-dark")));
   m_server.AddMenuHandler(ID_WEASELTRAY_INSTALLDIR, std::bind(explore, dir));
   m_server.AddMenuHandler(ID_WEASELTRAY_USERCONFIG,
                           std::bind(explore, WeaselUserDataPath()));

@@ -285,6 +285,28 @@ inline bool StatusIconUsesGlobal(const std::wstring& value) {
   return value == kStatusIconUseGlobalMarker;
 }
 
+// Preserve the upstream schema icon when no preference has been saved.
+inline std::wstring StatusIconPath(const std::wstring& id,
+                                   bool ascii,
+                                   bool caps,
+                                   const std::wstring& fallback) {
+  const auto schema = SchemaStatusIconSettings::Load(id);
+  const auto& custom = caps    ? schema.caps
+                       : ascii ? schema.ascii
+                               : schema.chinese;
+  if (!custom.empty() && !StatusIconUsesGlobal(custom) &&
+      GetFileAttributesW(custom.c_str()) != INVALID_FILE_ATTRIBUTES)
+    return custom;
+  const auto global = StatusIconSettings::Load();
+  const auto& path = caps    ? global.caps
+                     : ascii ? global.english
+                             : global.chinese;
+  if (!path.empty() &&
+      GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+    return path;
+  return caps || StatusIconUsesGlobal(custom) ? std::wstring() : fallback;
+}
+
 enum class FontRole : size_t { Preedit = 0, Candidate, Label, Comment, Count };
 enum class FontLanguage : size_t { Chinese = 0, Latin, Count };
 enum class FontShape : DWORD { Regular = 0, Bold, Italic };

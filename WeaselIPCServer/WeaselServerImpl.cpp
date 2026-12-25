@@ -3,9 +3,7 @@
 #include <mutex>
 #include <Windows.h>
 #include <resource.h>
-#include <WeaselUserSettings.h>
 #include <WeaselUtility.h>
-#include <WeaselQuickSwitchWire.h>
 
 namespace weasel {
 class PipeServer : public PipeChannel<DWORD, PipeMessage> {
@@ -30,17 +28,9 @@ using namespace weasel;
 
 extern CAppModule _Module;
 
-namespace {
-BOOL EffectiveDarkMode() {
-  const auto settings = UserSettings::Load();
-  return ResolveAppearanceDarkMode(settings.appearance_theme_mode,
-                                   IsUserDarkMode() != FALSE);
-}
-}  // namespace
-
 ServerImpl::ServerImpl()
     : m_pRequestHandler(NULL),
-      m_darkMode(EffectiveDarkMode()),
+      m_darkMode(IsUserDarkMode()),
       channel(std::make_unique<PipeServer>(GetPipeName(), sa.get_attr())) {
   m_hUser32Module = GetModuleHandle(_T("user32.dll"));
 }
@@ -67,30 +57,10 @@ LRESULT ServerImpl::OnColorChange(UINT uMsg,
                                   WPARAM wParam,
                                   LPARAM lParam,
                                   BOOL& bHandled) {
-  const BOOL dark_mode = EffectiveDarkMode();
-  if (dark_mode != m_darkMode) {
-    m_darkMode = dark_mode;
-    // Palette/session updates are serialized with input on the pipe worker.
-    m_colorThemeChanged.store(true);
+  if (IsUserDarkMode() != m_darkMode) {
+    m_darkMode = IsUserDarkMode();
+    m_pRequestHandler->UpdateColorTheme(m_darkMode);
   }
-  return 0;
-}
-
-LRESULT ServerImpl::OnRegisteredMessage(UINT uMsg,
-                                        WPARAM wParam,
-                                        LPARAM lParam,
-                                        BOOL& bHandled) {
-  if (uMsg == UserSettingsChangedMessage()) {
-    const BOOL dark_mode = EffectiveDarkMode();
-    if (dark_mode != m_darkMode) {
-      m_darkMode = dark_mode;
-      m_colorThemeChanged.store(true);
-    }
-    if (m_settingsChangedCallback)
-      m_settingsChangedCallback();
-    return 0;
-  }
-  bHandled = FALSE;
   return 0;
 }
 
@@ -142,9 +112,6 @@ LRESULT ServerImpl::OnCommand(UINT uMsg,
                               LPARAM lParam,
                               BOOL& bHandled) {
   UINT uID = LOWORD(wParam);
-  if (uID >= 41000 && uID < 42000 && m_dynamicMenuHandler &&
-      m_dynamicMenuHandler(uID))
-    return 0;
   switch (uID) {
     case ID_WEASELTRAY_ENABLE_ASCII:
       m_pRequestHandler->SetOption(lParam, "ascii_mode", true);
@@ -193,10 +160,13 @@ HWND ServerImpl::Start() {
                    ::GetLastError() == ERROR_ACCESS_DENIED);
 
   if (areYouOK) {
+    LOG(ERROR) << "another WeaselServer instance is already running";
     return 0;  // assure single instance
   }
 
   HWND hwnd = Create(NULL);
+  if (!hwnd)
+    LOG(ERROR) << "ServerImpl::Create failed, error: " << GetLastError();
 
   return hwnd;
 }
@@ -209,20 +179,6 @@ int ServerImpl::Stop() {
 }
 
 static std::mutex g_api_mutex;
-
-QuickSwitchSnapshot ServerImpl::GetQuickSwitches() {
-  std::lock_guard guard(g_api_mutex);
-  return m_pRequestHandler ? m_pRequestHandler->GetQuickSwitches()
-                           : QuickSwitchSnapshot{};
-}
-
-bool ServerImpl::SelectQuickSwitch(const QuickSwitchSnapshot& snapshot,
-                                   int schema_index,
-                                   int state) {
-  std::lock_guard guard(g_api_mutex);
-  return m_pRequestHandler &&
-         m_pRequestHandler->SelectQuickSwitch(snapshot, schema_index, state);
-}
 
 int ServerImpl::Run() {
   // This workaround causes a VC internal error:
@@ -278,63 +234,11 @@ DWORD ServerImpl::OnKeyEvent(WEASEL_IPC_COMMAND uMsg,
   if (!m_pRequestHandler /* || !m_pSharedMemory*/)
     return 0;
 
-  const KeyEvent key_event(wParam);
   auto eat = [this](std::wstring& msg) -> bool {
     *channel << msg;
     return true;
   };
-  return m_pRequestHandler->ProcessKeyEvent(key_event, lParam, eat);
-}
-
-DWORD ServerImpl::OnCapsLockState(WEASEL_IPC_COMMAND, DWORD wParam, DWORD) {
-  if (m_capsLockStateCallback)
-    m_capsLockStateCallback(wParam != 0);
-  return 1;
-}
-
-DWORD ServerImpl::OnGetQuickSwitches(WEASEL_IPC_COMMAND,
-                                     DWORD,
-                                     DWORD session_id) {
-  if (!m_pRequestHandler || !session_id)
-    return 0;
-  const auto snapshot = m_pRequestHandler->GetQuickSwitches(session_id);
-  if (snapshot.session_id != session_id || snapshot.groups.empty())
-    return 0;
-  const auto wire = SerializeQuickSwitchSnapshot(snapshot);
-  // PipeChannel reserves four bytes for the result in its 64 KiB buffer.
-  if (wire.size() >= 32000)
-    return 0;
-  *channel << wire.c_str();
-  return 1;
-}
-
-DWORD ServerImpl::OnSelectQuickSwitch(WEASEL_IPC_COMMAND,
-                                      DWORD action,
-                                      DWORD session_id) {
-  if (!m_pRequestHandler || !session_id)
-    return 0;
-  const auto snapshot = m_pRequestHandler->GetQuickSwitches(session_id);
-  if (snapshot.session_id != session_id || snapshot.schema_id.empty())
-    return 0;
-  std::wstring requested_schema;
-  const std::function<bool(LPWSTR, UINT)> read_schema = [&](LPWSTR buffer,
-                                                            UINT length) {
-    const size_t limit =
-        (std::min)(static_cast<size_t>(length), static_cast<size_t>(256));
-    const size_t size = wcsnlen_s(buffer, limit);
-    if (size == limit)
-      return false;
-    requested_schema.assign(buffer, size);
-    return true;
-  };
-  if (!channel->HandleResponseData(read_schema) ||
-      requested_schema != u8tow(snapshot.schema_id))
-    return 0;
-  const int schema_index = static_cast<int>(action >> 16);
-  const int state = static_cast<int>(action & 0xffff);
-  return m_pRequestHandler->SelectQuickSwitch(snapshot, schema_index, state)
-             ? 1
-             : 0;
+  return m_pRequestHandler->ProcessKeyEvent(KeyEvent(wParam), lParam, eat);
 }
 
 DWORD ServerImpl::OnShutdownServer(WEASEL_IPC_COMMAND uMsg,
@@ -488,13 +392,6 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
 
 template <typename _Resp>
 void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
-  // Already serialized by g_api_mutex. Refresh before processing input so the
-  // same response can carry the new palette to an existing frontend session.
-  if (m_pRequestHandler) {
-    if (m_colorThemeChanged.exchange(false))
-      m_pRequestHandler->UpdateColorTheme(m_darkMode);
-    m_pRequestHandler->RefreshUserSettings();
-  }
   DWORD result;
 
   MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
@@ -502,9 +399,6 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_START_SESSION, OnStartSession)
   PIPE_MSG_HANDLE(WEASEL_IPC_END_SESSION, OnEndSession)
   PIPE_MSG_HANDLE(WEASEL_IPC_PROCESS_KEY_EVENT, OnKeyEvent)
-  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_CAPS_LOCK, OnCapsLockState)
-  PIPE_MSG_HANDLE(WEASEL_IPC_GET_QUICK_SWITCHES, OnGetQuickSwitches)
-  PIPE_MSG_HANDLE(WEASEL_IPC_SELECT_QUICK_SWITCH, OnSelectQuickSwitch)
   PIPE_MSG_HANDLE(WEASEL_IPC_SHUTDOWN_SERVER, OnShutdownServer)
   PIPE_MSG_HANDLE(WEASEL_IPC_FOCUS_IN, OnFocusIn)
   PIPE_MSG_HANDLE(WEASEL_IPC_FOCUS_OUT, OnFocusOut)
@@ -588,30 +482,8 @@ void Server::AddMenuHandler(UINT uID, CommandHandler handler) {
   m_pImpl->AddMenuHandler(uID, handler);
 }
 
-void Server::SetDynamicMenuHandler(std::function<bool(UINT)> handler) {
-  m_pImpl->SetDynamicMenuHandler(std::move(handler));
-}
-
-QuickSwitchSnapshot Server::GetQuickSwitches() {
-  return m_pImpl->GetQuickSwitches();
-}
-
-bool Server::SelectQuickSwitch(const QuickSwitchSnapshot& snapshot,
-                               int schema_index,
-                               int state) {
-  return m_pImpl->SelectQuickSwitch(snapshot, schema_index, state);
-}
-
 void Server::SetTrayRefreshCallback(std::function<void()> callback) {
   m_pImpl->SetTrayRefreshCallback(callback);
-}
-
-void Server::SetSettingsChangedCallback(std::function<void()> callback) {
-  m_pImpl->SetSettingsChangedCallback(callback);
-}
-
-void Server::SetCapsLockStateCallback(std::function<void(bool)> callback) {
-  m_pImpl->SetCapsLockStateCallback(callback);
 }
 
 HWND Server::GetHWnd() {

@@ -2,91 +2,73 @@
 
 #include <string>
 #include <vector>
-#include <array>
-#include <set>
-#include <utility>
+#include <map>
 #include <rime_levers_api.h>
-#include <WeaselColorScheme.h>
-#include <WeaselPaletteCatalog.h>
-#include "CandidatePalette.h"
+#include <WeaselIPCData.h>
+#include <WeaselStyleKeys.h>
 
-using ColorSchemeInfo = weasel::PaletteScheme;
-using ColorSchemeGroup = weasel::PaletteGroup;
+struct ColorSchemeInfo {
+  std::string color_scheme_id;
+  std::string name;
+  std::string author;
+};
+
+struct ColorSettingInfo {
+  std::string key;
+  std::string value;
+  bool defined;
+};
 
 class UIStyleSettings {
  public:
-  explicit UIStyleSettings(
-      weasel::ColorSchemeTarget target = weasel::ColorSchemeTarget::Default);
+  UIStyleSettings();
   ~UIStyleSettings();
   UIStyleSettings(const UIStyleSettings&) = delete;
   UIStyleSettings& operator=(const UIStyleSettings&) = delete;
-  weasel::ColorSchemeTarget target() const { return target_; }
+  void InitFontSettings();
+  bool SetFontFace(const std::string& key, const std::string& font_face);
+  bool SetFontPoint(const std::string& key, int font_point);
 
   bool GetPresetColorSchemes(std::vector<ColorSchemeInfo>* result);
-  std::string GetColorSchemePreview(const std::string& color_scheme_id);
   std::string GetActiveColorScheme();
   bool SelectColorScheme(const std::string& color_scheme_id);
-  bool LoadAppearance();
-  bool AppearanceSourcesChanged() const;
-  std::array<std::string, 4> ActiveAppearance();
-  bool SaveAppearance(const std::array<std::string, 4>& colors,
-                      const candidate_palette::Draft* custom = nullptr,
-                      const std::vector<std::string>& deleted_schemes = {},
-                      const std::vector<std::string>& deleted_groups = {},
-                      const candidate_palette::ImportPlan* imported = nullptr);
-  bool PreparePaletteImport(const std::filesystem::path& path,
-                            bool acrylic,
-                            candidate_palette::ImportPlan* result,
-                            std::wstring* error) const;
-  bool configuration_changed() const { return configuration_changed_; }
-  const std::vector<ColorSchemeInfo>& schemes() const {
-    return palettes_.schemes();
-  }
-  const std::vector<ColorSchemeGroup>& groups() const {
-    return palettes_.groups();
-  }
-  COLORREF PreviewColor(const std::string& id,
-                        const char* key,
-                        COLORREF fallback);
-  uint32_t PaletteRgba(const std::string& id, size_t role, bool dark);
-  int PreviewLayoutInt(const char* key, int fallback);
-  int PreviewLayoutSignedInt(const char* key, int fallback);
-  std::string PreviewLayoutString(const char* key, const char* fallback);
-  bool SaveLayout(
-      const std::vector<std::pair<std::string, int>>& values,
-      const std::vector<std::pair<std::string, int>>& expected,
-      bool horizontal,
-      bool expected_horizontal,
-      const std::string& layout_type,
-      const std::string& expected_layout_type,
-      const std::string& align_type,
-      const std::string& expected_align_type,
-      const std::array<bool, 3>& window_options,
-      const std::array<bool, 3>& expected_window_options,
-      const std::vector<std::pair<std::string, int>>& style_ints = {},
-      const std::vector<std::pair<std::string, int>>& expected_style_ints = {},
-      const std::vector<std::pair<std::string, bool>>& style_bools = {},
-      const std::vector<std::pair<std::string, bool>>& expected_style_bools =
-          {},
-      const std::vector<std::pair<std::string, std::string>>& style_strings =
-          {},
-      const std::vector<std::pair<std::string, std::string>>&
-          expected_style_strings = {});
-  int PreviewStyleInt(const char* key, int fallback);
-  bool PreviewStyleBool(const char* key, bool fallback);
-  std::wstring PreviewStyleString(const char* key, const wchar_t* fallback);
+  bool LoadPreviewStyle(weasel::UIStyle* style) const;
+  bool GetColorSettings(const std::string& color_scheme_id,
+                        std::vector<ColorSettingInfo>* result);
+  bool SetColorSetting(const std::string& color_scheme_id,
+                       const std::string& key,
+                       const std::string& value);
+  bool GetStyleValue(const weasel::StyleKeyInfo& info, std::string* value);
+  bool SetStyleValue(const weasel::StyleKeyInfo& info,
+                     const std::string& value);
+  bool UnsetStyleValue(const std::string& key);
+  std::string GetDarkColorScheme();
+  bool ApplyColorPatches(
+      const std::map<std::string, std::vector<ColorSettingInfo>>& originals,
+      const std::string& original_color_scheme);
+  bool ApplyStylePatches();
 
   RimeCustomSettings* settings() { return settings_; }
+  std::wstring font_face;
+  std::wstring label_font_face;
+  std::wstring comment_font_face;
+  int font_point = 12;
+  int label_font_point = 12;
+  int comment_font_point = 12;
 
  private:
+  std::wstring original_font_face_;
+  std::wstring original_label_font_face_;
+  std::wstring original_comment_font_face_;
+  int original_font_point_ = 12;
+  int original_label_font_point_ = 12;
+  int original_comment_font_point_ = 12;
   RimeLeversApi* api_;
   RimeCustomSettings* settings_;
-  weasel::ColorSchemeTarget target_;
-  weasel::PaletteCatalog palettes_;
-  RimeConfig original_{nullptr};
-  RimeConfig custom_{nullptr};
-  std::string original_bytes_;
-  std::string shared_bytes_;
-  std::string base_bytes_;
-  bool configuration_changed_ = false;
+  std::string preview_color_scheme_;
+  std::map<std::string, std::map<std::string, std::string>>
+      preview_color_overrides_;
+  // In-memory overrides for style/... keys edited this session. They drive
+  // readback and live preview until the dialog commits them.
+  std::map<std::string, std::string> preview_style_overrides_;
 };

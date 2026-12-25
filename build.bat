@@ -8,8 +8,35 @@ if exist env.bat call env.bat
 
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
 
-call "%~dp0tools\resolve-weasel-version.bat"
-if errorlevel 1 exit /b 1
+if not defined VERSION_MAJOR set VERSION_MAJOR=0
+if not defined VERSION_MINOR set VERSION_MINOR=18
+if not defined VERSION_PATCH set VERSION_PATCH=0
+
+if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
+if not defined WEASEL_BUILD set WEASEL_BUILD=0
+
+rem use numeric build version for release build
+set PRODUCT_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%
+rem for non-release build, try to use git commit hash as product build version
+if not defined RELEASE_BUILD (
+  rem check if git is installed and available, then get the short commit id of head
+  git --version >nul 2>&1
+  if not errorlevel 1 (
+    for /f "delims=" %%i in ('git tag --sort=-creatordate ^| findstr /r "%WEASEL_VERSION%"') do (
+      set LAST_TAG=%%i
+      goto found_tag
+    )
+    :found_tag
+    for /f "delims=" %%i in ('git rev-list %LAST_TAG%..HEAD --count') do (
+      set WEASEL_BUILD=%%i
+    )
+    rem get short commmit id of head
+    for /F %%i in ('git rev-parse --short HEAD') do (set PRODUCT_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%.%%i)
+  )
+)
+
+rem FILE_VERSION is always 4 numbers; same as PRODUCT_VERSION in release build
+if not defined FILE_VERSION set FILE_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%
 
 echo PRODUCT_VERSION=%PRODUCT_VERSION%
 echo WEASEL_VERSION=%WEASEL_VERSION%
@@ -266,10 +293,6 @@ rem ---------------------------------------------------------------------------
   set rime_dir=output/data
   set WSLENV=plum_dir:rime_dir
   bash plum/rime-install %WEASEL_BUNDLED_RECIPES%
-  if errorlevel 1 goto error
-  copy /y "%WEASEL_ROOT%\data\weasel.yaml" "%WEASEL_ROOT%\output\data\weasel.yaml"
-  if errorlevel 1 goto error
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%WEASEL_ROOT%\prepare-wanxiang-lite.ps1" -Destination "%WEASEL_ROOT%\output\data"
   if errorlevel 1 goto error
   exit /b
 

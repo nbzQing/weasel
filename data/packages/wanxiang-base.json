@@ -1,0 +1,10 @@
+{
+  "package_id": "wanxiang-base",
+  "version": "18.4.2",
+  "schema_id": "wanxiang",
+  "default_mode": "全拼",
+  "source_url": "https://github.com/amzxyz/rime-wanxiang/releases/download/v18.4.2/rime-wanxiang-base.zip",
+  "source_digest": "sha256:34f4fcb80f1cb0a4381f360ab10f22492577b0021f7948a1465b5a5b6de17b84",
+  "author": "amzxyz",
+  "license": "CC-BY-4.0"
+}

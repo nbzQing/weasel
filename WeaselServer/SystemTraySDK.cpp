@@ -28,8 +28,8 @@
 /////////////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include <WeaselStatusImage.h>
 #include "SystemTraySDK.h"
-#include <WeaselMenuPlacement.h>
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -107,7 +107,6 @@ void CSystemTray::Initialise() {
   m_bShowIconPending = FALSE;
 
   m_uIDTimer = 0;
-  m_hCurrentIcon = NULL;
   m_hSavedIcon = NULL;
 
   m_hTargetWnd = NULL;
@@ -200,7 +199,7 @@ BOOL CSystemTray::Create(HINSTANCE hInst,
       NOTIFYICONDATA_V2_SIZE;  // 2012-01-05 GONG Chen, XP compatibility
   m_tnd.hWnd = (hParent) ? hParent : m_hWnd;
   m_tnd.uID = uID;
-  m_hCurrentIcon = icon ? ::CopyIcon(icon) : NULL;
+  m_hCurrentIcon = icon ? ::CopyIcon(icon) : nullptr;
   m_tnd.hIcon = m_hCurrentIcon;
   m_tnd.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   m_tnd.uCallbackMessage = uCallbackMessage;
@@ -275,14 +274,12 @@ BOOL CSystemTray::Create(HINSTANCE hInst,
 }
 
 CSystemTray::~CSystemTray() {
-  StopAnimation();
   RemoveIcon();
-  m_IconList.clear();
-  if (m_hCurrentIcon) {
+  if (m_hCurrentIcon)
     ::DestroyIcon(m_hCurrentIcon);
-    m_hCurrentIcon = NULL;
-    m_tnd.hIcon = NULL;
-  }
+  if (m_hSavedIcon)
+    ::DestroyIcon(m_hSavedIcon);
+  m_IconList.clear();
   if (m_hWnd)
     ::DestroyWindow(m_hWnd);
 }
@@ -367,35 +364,25 @@ BOOL CSystemTray::ShowIcon() {
 }
 
 BOOL CSystemTray::SetIcon(HICON hIcon) {
-  if (!m_bEnabled || !hIcon)
+  if (!m_bEnabled)
     return FALSE;
 
+  m_tnd.uFlags = NIF_ICON;
   HICON replacement = ::CopyIcon(hIcon);
   if (!replacement)
     return FALSE;
-  HICON previous = m_hCurrentIcon;
-  m_hCurrentIcon = replacement;
-  m_tnd.uFlags = NIF_ICON;
-  m_tnd.hIcon = m_hCurrentIcon;
+  if (m_hCurrentIcon)
+    ::DestroyIcon(m_hCurrentIcon);
+  m_tnd.hIcon = m_hCurrentIcon = replacement;
 
-  BOOL result = TRUE;
-  if (!m_bRemoved && !Shell_NotifyIcon(NIM_MODIFY, &m_tnd)) {
-    // Explorer can retain a stale visual after the underlying notification
-    // item has disappeared. Recreate the item so its callback message and
-    // context menu are restored together with the icon.
-    Shell_NotifyIcon(NIM_DELETE, &m_tnd);
-    m_bRemoved = m_bHidden = TRUE;
-    result = AddIcon();
-  }
-  if (previous)
-    ::DestroyIcon(previous);
-  return result;
+  if (m_bHidden)
+    return TRUE;
+  else
+    return Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
 }
 
 BOOL CSystemTray::SetIcon(LPCTSTR lpszIconName) {
-  HICON hIcon = (HICON)::LoadImage(m_hInstance, lpszIconName, IMAGE_ICON, 0, 0,
-                                   LR_LOADFROMFILE);
-
+  HICON hIcon = weasel::LoadStatusImage(lpszIconName, 0, 0);
   if (!hIcon)
     return FALSE;
   BOOL returnCode = SetIcon(hIcon);
@@ -469,9 +456,7 @@ BOOL CSystemTray::Animate(UINT nDelayMilliSeconds, int nNumSeconds /*=-1*/) {
   m_nCurrentIcon = 0;
   time(&m_StartTime);
   m_nAnimationPeriod = nNumSeconds;
-  if (m_hSavedIcon)
-    ::DestroyIcon(m_hSavedIcon);
-  m_hSavedIcon = GetIcon() ? ::CopyIcon(GetIcon()) : NULL;
+  m_hSavedIcon = ::CopyIcon(GetIcon());
 
   // Setup a timer for the animation
   m_uIDTimer = ::SetTimer(m_hWnd, m_nTimerID, nDelayMilliSeconds, NULL);
@@ -499,8 +484,8 @@ BOOL CSystemTray::StopAnimation() {
   if (m_hSavedIcon) {
     SetIcon(m_hSavedIcon);
     ::DestroyIcon(m_hSavedIcon);
-    m_hSavedIcon = NULL;
   }
+  m_hSavedIcon = NULL;
 
   return bResult;
 }
@@ -828,14 +813,7 @@ LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
 #endif
 
     ::SetForegroundWindow(m_tnd.hWnd);
-    NOTIFYICONIDENTIFIER identifier{sizeof(identifier)};
-    identifier.hWnd = m_tnd.hWnd;
-    identifier.uID = m_tnd.uID;
-    RECT icon{};
-    const bool haveIcon =
-        SUCCEEDED(::Shell_NotifyIconGetRect(&identifier, &icon));
-    weasel::TrackTrayMenu(hSubMenu, pos, hTargetWnd, 0,
-                          haveIcon ? &icon : nullptr);
+    ::TrackPopupMenu(hSubMenu, 0, pos.x, pos.y, 0, hTargetWnd, NULL);
 
     // BUGFIX: See "PRB: Menus for Notification Icons Don't Work Correctly"
     ::PostMessage(m_tnd.hWnd, WM_NULL, 0, 0);

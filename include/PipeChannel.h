@@ -24,13 +24,6 @@ class PipeChannelBase {
   PipeChannelBase(std::wstring&& pn_cmd, size_t bs, SECURITY_ATTRIBUTES* s);
   ~PipeChannelBase();
 
-  // Metadata of this thread's already connected pipe. Never connect or
-  // transact.
-  bool QueryServerIdentity(DWORD& processId,
-                           DWORD& sessionId,
-                           DWORD& stage,
-                           DWORD& error) const;
-
  protected:
   /* To ensure connection before operation */
   bool _Ensure();
@@ -176,7 +169,7 @@ class PipeChannel : public PipeChannelBase {
       _WritePipe(pipe, data_sz, pbuff);
     } catch (...) {
       _Reconnect();
-      _WritePipe(pipe, data_sz, pbuff);
+      _WritePipe(_GetPipeHandle(), data_sz, pbuff);
     }
     ClearBufferStream();
   }

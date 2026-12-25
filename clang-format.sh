@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-WEASEL_SOURCE_PATH="RimeWithWeasel WeaselDeployer WeaselIPC WeaselIPCServer WeaselServer WeaselSetup WeaselTSF WeaselUI include test"
+WEASEL_SOURCE_PATH="RimeWithWeasel WeaselDeployer WeaselSettings WeaselIPC WeaselIPCServer WeaselServer WeaselSetup WeaselTSF WeaselUI include test"
 
 # clang format options
 method="-i"

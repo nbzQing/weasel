@@ -21,27 +21,6 @@ Unicode true
 !define WEASEL_ROOT $INSTDIR\weasel-${WEASEL_VERSION}
 !define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
 
-; Optional runtime DLLs can remain loaded in packaged hosts after WeaselServer
-; exits. Never delete the working DLL before its replacement is ready: if a
-; host still has it open, queue one atomic replacement for the next reboot.
-!macro InstallOptionalLockedFile Source Destination
-  !if /FileExists "${Source}"
-    File "/oname=${Destination}.new.${WEASEL_BUILD}" "${Source}"
-    SetFileAttributes "${Destination}" NORMAL
-    System::Call 'kernel32::MoveFileExW(w "${Destination}.new.${WEASEL_BUILD}", w "${Destination}", i 1)i.r0'
-    ${If} $0 == 0
-      ; MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT. The old DLL
-      ; remains usable until Windows performs the queued replacement.
-      System::Call 'kernel32::MoveFileExW(w "${Destination}.new.${WEASEL_BUILD}", w "${Destination}", i 5)i.r0'
-      ${If} $0 == 0
-        DetailPrint "Unable to replace optional runtime ${Destination}; keeping the current file."
-      ${Else}
-        SetRebootFlag true
-      ${EndIf}
-    ${EndIf}
-  !endif
-!macroend
-
 ; The name of the installer
 Name "小狼毫 ${WEASEL_VERSION}"
 
@@ -83,6 +62,7 @@ RequestExecutionLevel admin
 !insertmacro MUI_LANGUAGE "TradChinese"
 LangString DISPLAYNAME ${LANG_TRADCHINESE} "小狼毫輸入法"
 LangString LNKFORMANUAL ${LANG_TRADCHINESE} "【小狼毫】說明書"
+LangString LNKOFFICIAL ${LANG_TRADCHINESE} "【小狼毫】官方設定"
 LangString LNKFORSETTING ${LANG_TRADCHINESE} "【小狼毫】輸入法設定"
 LangString LNKFORDICT ${LANG_TRADCHINESE} "【小狼毫】用戶詞典管理"
 LangString LNKFORSYNC ${LANG_TRADCHINESE} "【小狼毫】用戶資料同步"
@@ -95,10 +75,12 @@ LangString LNKFORSETUP ${LANG_TRADCHINESE} "【小狼毫】安裝選項"
 LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載小狼毫"
 LangString CONFIRMATION ${LANG_TRADCHINESE} "安裝前，請先卸載舊版本的小狼毫。$\n$\n按下「確定」移除舊版本，按下「取消」放棄本次安裝。"
 LangString SYSTEMVERSIONNOTOK ${LANG_TRADCHINESE} "您的系统不被支持，最低系統要求:Windows 8.1!"
+LangString AUTOCHKUPDATE ${LANG_TRADCHINESE} "自動檢查版本更新？"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 LangString DISPLAYNAME ${LANG_SIMPCHINESE} "小狼毫输入法"
 LangString LNKFORMANUAL ${LANG_SIMPCHINESE} "【小狼毫】说明书"
+LangString LNKOFFICIAL ${LANG_SIMPCHINESE} "【小狼毫】官方设置"
 LangString LNKFORSETTING ${LANG_SIMPCHINESE} "【小狼毫】输入法设定"
 LangString LNKFORDICT ${LANG_SIMPCHINESE} "【小狼毫】用户词典管理"
 LangString LNKFORSYNC ${LANG_SIMPCHINESE} "【小狼毫】用户资料同步"
@@ -111,10 +93,12 @@ LangString LNKFORSETUP ${LANG_SIMPCHINESE} "【小狼毫】安装选项"
 LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载小狼毫"
 LangString CONFIRMATION ${LANG_SIMPCHINESE} '安装前，请先卸载旧版本的小狼毫。$\n$\n点击 "确定" 移除旧版本，或点击 "取消" 放弃本次安装。'
 LangString SYSTEMVERSIONNOTOK ${LANG_SIMPCHINESE} "您的系統不被支持，最低系统要求:Windows 8.1!"
+LangString AUTOCHKUPDATE ${LANG_SIMPCHINESE} "自动检查版本更新？"
 
 !insertmacro MUI_LANGUAGE "English"
 LangString DISPLAYNAME ${LANG_ENGLISH} "Weasel"
 LangString LNKFORMANUAL ${LANG_ENGLISH} "Weasel Manual"
+LangString LNKOFFICIAL ${LANG_ENGLISH} "Weasel Official Settings"
 LangString LNKFORSETTING ${LANG_ENGLISH} "Weasel Settings"
 LangString LNKFORDICT ${LANG_ENGLISH} "Weasel Dictionary Manager"
 LangString LNKFORSYNC ${LANG_ENGLISH} "Weasel Sync User Profile"
@@ -127,10 +111,13 @@ LangString LNKFORSETUP ${LANG_ENGLISH} "Weasel Installation Preference"
 LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Weasel"
 LangString CONFIRMATION ${LANG_ENGLISH} "Before installation, please uninstall the old version of Weasel.$\n$\nPress 'OK' to remove the old version, or 'Cancel' to abort installation."
 LangString SYSTEMVERSIONNOTOK ${LANG_ENGLISH} "Your system not supported, minimium system required: Windows 8.1!"
+LangString AUTOCHKUPDATE ${LANG_ENGLISH} "Automatically check for updates?"
 
 ;--------------------------------
 
+Var IsWeaselUpgrade
 Function .onInit
+  StrCpy $IsWeaselUpgrade "0"
   ; if not version >= 8.1, quit and MessageBox(if not silent)
   ${IfNot} ${AtLeastWin8.1}
     IfSilent toquit
@@ -140,6 +127,9 @@ toquit:
   ${EndIf}
 
   ReadRegStr $R0 HKLM "Software\Rime\Weasel" "InstallDir"
+  ${If} $R0 != ""
+    StrCpy $IsWeaselUpgrade "1"
+  ${EndIf}
   StrCmp $R0 "" 0 skip
   ; The default installation directory
   ; install x64 build for NativeARM64_WINDOWS11 and NativeAMD64_WINDOWS11
@@ -165,6 +155,7 @@ skip:
   "UninstallString"
   StrCmp $R0 "" done
 
+  StrCpy $IsWeaselUpgrade "1"
   StrCpy $0 "Upgrade"
   IfSilent uninst 0
   MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CONFIRMATION)" IDOK uninst
@@ -180,7 +171,7 @@ uninst:
 
 call_uninstaller:
   ExecWait '"$R1\WeaselServer.exe" /quit'
-  ExecWait '"$R1\WeaselSetup.exe" /u'
+  ; Keep TSF profiles during upgrades so Windows does not add a default IME.
   ; Remove registry keys
   DeleteRegKey HKLM SOFTWARE\Rime
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
@@ -194,16 +185,10 @@ call_uninstaller:
   ; recover back to 32bit view
   SetRegView 32
   ; Remove files and uninstaller
-  RMDir /r "$R1\data\dicts"
-  RMDir /r "$R1\data\lua"
-  RMDir /r "$R1\data\packages"
-  RMDir /r "$R1\data\licenses"
   Delete  "$R1\data\opencc\*.*"
-  Delete  "$R1\data\preview\*.*"
   Delete  "$R1\data\*.*"
   Delete  "$R1\*.*"
   RMDir   "$R1\data\opencc"
-  RMDir   "$R1\data\preview"
   RMDir   "$R1\data"
   RMDir   "$R1"
   SetShellVarContext all
@@ -233,8 +218,11 @@ Section "Weasel"
   ; Reset INSTDIR for the new version
   StrCpy $INSTDIR "${WEASEL_ROOT}"
 
-  IfFileExists "$INSTDIR\WeaselServer.exe" 0 +2
-  ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
+  ; Do not launch the old server again after removing its dependencies.
+  ${If} $0 != "Upgrade"
+    IfFileExists "$INSTDIR\WeaselServer.exe" 0 +2
+    ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
+  ${EndIf}
 
   SetOverwrite try
   ; Set output path to the installation directory.
@@ -271,23 +259,19 @@ program_files:
   ${If} ${AtLeastWin11} ; Windows 11 and above
     ${If} ${IsNativeARM64}
       File "WeaselDeployer.exe"
+      File "WeaselSettings.exe"
       File "WeaselServer.exe"
       File "rime.dll"
       File "WinSparkle.dll"
     ${ElseIf} ${IsNativeAMD64}
       File "WeaselDeployer.exe"
+      File "WeaselSettings.exe"
       File "WeaselServer.exe"
       File "rime.dll"
       File "WinSparkle.dll"
-      !insertmacro InstallOptionalLockedFile "WeaselAcrylicAppSdk.dll" "$INSTDIR\WeaselAcrylicAppSdk.dll"
-      !insertmacro InstallOptionalLockedFile "Microsoft.WindowsAppRuntime.Bootstrap.dll" "$INSTDIR\Microsoft.WindowsAppRuntime.Bootstrap.dll"
-      ; x86 TSF clients run inside 32-bit apps even on Windows 11 x64.
-      SetOutPath "$INSTDIR\acrylic\x86"
-      !insertmacro InstallOptionalLockedFile "acrylic\x86\WeaselAcrylicAppSdk.dll" "$INSTDIR\acrylic\x86\WeaselAcrylicAppSdk.dll"
-      !insertmacro InstallOptionalLockedFile "acrylic\x86\Microsoft.WindowsAppRuntime.Bootstrap.dll" "$INSTDIR\acrylic\x86\Microsoft.WindowsAppRuntime.Bootstrap.dll"
-      SetOutPath "$INSTDIR"
     ${Else}
       File "Win32\WeaselDeployer.exe"
+      File "Win32\WeaselSettings.exe"
       File "Win32\WeaselServer.exe"
       File "Win32\rime.dll"
       File "Win32\WinSparkle.dll"
@@ -296,11 +280,13 @@ program_files:
   ${Else} ; Windows 10 or bellow
     ${If} ${IsNativeAMD64}
       File "WeaselDeployer.exe"
+      File "WeaselSettings.exe"
       File "WeaselServer.exe"
       File "rime.dll"
       File "WinSparkle.dll"
     ${Else}
       File "Win32\WeaselDeployer.exe"
+      File "Win32\WeaselSettings.exe"
       File "Win32\WeaselServer.exe"
       File "Win32\rime.dll"
       File "Win32\WinSparkle.dll"
@@ -308,34 +294,22 @@ program_files:
   ${Endif}
 
   File "WeaselSetup.exe"
-  ; built-in alternatives for the status icon picker
+  File "WeaselLanguageProfile.ps1"
   SetOutPath $INSTDIR\icons\status
   File "..\resource\status-icons\*.ico"
   ; shared data files
   SetOutPath $INSTDIR\data
-  ; User overrides are created in the user's profile, never shipped/overwritten.
-  File /x *.custom.yaml /x weasel.yaml "data\*.yaml"
-  File /oname=weasel.yaml "..\data\weasel.yaml"
+  File "data\*.yaml"
   File /nonfatal "data\*.txt"
-  ; bundled Wanxiang Lite dependencies and package metadata
-  SetOutPath $INSTDIR\data\dicts
-  File /r "data\dicts\*.*"
-  SetOutPath $INSTDIR\data\lua
-  File /r "data\lua\*.*"
-  SetOutPath $INSTDIR\data\packages
-  File "data\packages\*.json"
-  SetOutPath $INSTDIR\data\licenses
-  File "data\licenses\*.*"
-  ; Read-only Wanxiang input-mode templates. They are copied to the user
-  ; directory only when the user selects a mode; user custom files stay intact.
-  SetOutPath $INSTDIR\data\custom
-  File "data\custom\*.custom.yaml"
+  File /nonfatal "data\*.gram"
+  !if /FileExists "data\packages\wanxiang-base\wanxiang.schema.yaml"
+    SetOutPath "$INSTDIR\data\packages\wanxiang-base"
+    File /r "data\packages\wanxiang-base\*.*"
+  !endif
   ; opencc data files
   SetOutPath $INSTDIR\data\opencc
-  File /r "data\opencc\*.*"
-  ; images
-  SetOutPath $INSTDIR\data\preview
-  File "data\preview\*.png"
+  File "data\opencc\*.json"
+  File "data\opencc\*.ocd*"
 
   SetOutPath $INSTDIR
 
@@ -350,32 +324,7 @@ program_files:
   IfErrors +2 0
   StrCpy $R2 "/t"
 
-  ; Save the update preference before WeaselSetup or WeaselDeployer can start
-  ; the server. WinSparkle reads this setting as soon as the server starts.
-  ${If} ${IsNativeARM64}
-    SetRegView 64
-  ${ElseIf} ${IsNativeAMD64}
-    SetRegView 64
-  ${Endif}
-  ; Keep automatic checks independent from whether an update alert is shown.
-  ; Existing per-user check preferences continue to take precedence.
-  WriteRegStr HKLM "Software\Rime\Weasel\Updates" "CheckForUpdates" "1"
-  SetRegView 32
-
-  ; Default to no update alert on first install; respect existing choices.
-  ReadRegStr $R4 HKCU "Software\Rime\Weasel\Updates" "ShowUpdateNotification"
-  ${If} $R4 == ""
-    WriteRegStr HKCU "Software\Rime\Weasel\Updates" "ShowUpdateNotification" "0"
-  ${EndIf}
-
-  ClearErrors
-  ExecWait '"$INSTDIR\WeaselSetup.exe" $R2' $R3
-  IfErrors setup_aborted
-  StrCmp $R3 "0" setup_confirmed setup_aborted
-  setup_aborted:
-  SetErrorLevel 1
-  Abort
-  setup_confirmed:
+  ExecWait '"$INSTDIR\WeaselSetup.exe" $R2'
 
   ; Write the uninstall keys for Windows
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "$(DISPLAYNAME)"
@@ -389,19 +338,49 @@ program_files:
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoRepair" 1
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; run as user...
-  IfSilent deploy_silently
-  ExecWait '"$INSTDIR\WeaselDeployer.exe" /install' $R3
-  IfErrors deploy_failed
-  StrCmp $R3 "0" deploy_done deploy_failed
-
-  deploy_silently:
-  ExecWait '"$INSTDIR\WeaselDeployer.exe" /deploy' $R3
-  IfErrors deploy_failed
-  StrCmp $R3 "0" deploy_done deploy_failed
-  deploy_failed:
-  SetErrorLevel 1
-  Abort
+  ; Detect upgrades before uninstall, then recheck the selected user folder
+  ; inside WeaselSettings before creating any Rime configuration.
+  !if /FileExists "data\packages\wanxiang-base\wanxiang.schema.yaml"
+    ClearErrors
+    ${If} $IsWeaselUpgrade == "1"
+      ExecWait '"$INSTDIR\WeaselSettings.exe" /install-preserve' $R3
+      Goto deploy_check
+    ${EndIf}
+    IfSilent deploy_silently
+    !if /FileExists "optional-profile\wanxiang.custom.yaml"
+      InitPluginsDir
+      SetOutPath "$PLUGINSDIR\optional-profile"
+      File "optional-profile\direct_emoji.dict.yaml"
+      File "optional-profile\direct_emoji.schema.yaml"
+      File "optional-profile\personal.dict.yaml"
+      File "optional-profile\wanxiang.custom.yaml"
+      File "optional-profile\wanxiang_custom.dict.yaml"
+      File "optional-profile\wanxiang_phrase.custom.yaml"
+      File "optional-profile\wanxiang_reverse.custom.yaml"
+      File "optional-profile\weasel.custom.yaml"
+      SetOutPath "$PLUGINSDIR\optional-profile\my_dicts"
+      File "optional-profile\my_dicts\other_emoji.dict.yaml"
+      SetOutPath "$PLUGINSDIR\optional-profile\lua"
+      File "optional-profile\lua\direct_emoji.lua"
+      SetOutPath "$INSTDIR"
+      IfErrors deploy_failed
+      ExecWait '"$INSTDIR\WeaselSettings.exe" /install-custom-profile "$PLUGINSDIR\optional-profile" "$HWNDPARENT"' $R3
+      Goto deploy_check
+    !endif
+    deploy_silently:
+    ExecWait '"$INSTDIR\WeaselSettings.exe" /install' $R3
+    deploy_check:
+    IfErrors deploy_failed
+    StrCmp $R3 "0" deploy_done
+    deploy_failed:
+    Abort
+  !else
+    IfSilent stock_silent
+    ExecWait '"$INSTDIR\WeaselDeployer.exe" /install'
+    Goto deploy_done
+    stock_silent:
+    ExecWait '"$INSTDIR\WeaselDeployer.exe" /deploy'
+  !endif
   deploy_done:
 
   ; don't redirect on 64 bit system for auto run setting
@@ -412,9 +391,13 @@ program_files:
   ${Endif}
   ; Write autorun key
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "WeaselServer" "$INSTDIR\WeaselServer.exe"
-
-  ; Also keep the normal post-install service start after the preference.
-  Exec "$INSTDIR\WeaselServer.exe"
+  ; Seed disabled only when the user has no stored preference.
+  ClearErrors
+  ReadRegStr $R2 HKCU "Software\Rime\Weasel\Updates" "CheckForUpdates"
+  ${If} ${Errors}
+    WriteRegStr HKCU "Software\Rime\Weasel\Updates" "CheckForUpdates" "0"
+  ${EndIf}
+  Exec '"$INSTDIR\WeaselServer.exe"'
 
   ; Prompt reboot
   StrCmp $0 "Upgrade" 0 +2
@@ -428,6 +411,7 @@ Section "Start Menu Shortcuts"
   CreateDirectory "$SMPROGRAMS\$(DISPLAYNAME)"
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORMANUAL).lnk" "$INSTDIR\README.txt"
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETTING).lnk" "$INSTDIR\WeaselDeployer.exe" "" "$SYSDIR\shell32.dll" 21
+  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKOFFICIAL).lnk" "$INSTDIR\WeaselDeployer.exe" "/official" "$SYSDIR\shell32.dll" 21
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDICT).lnk" "$INSTDIR\WeaselDeployer.exe" "/dict" "$SYSDIR\shell32.dll" 6
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSYNC).lnk" "$INSTDIR\WeaselDeployer.exe" "/sync" "$SYSDIR\shell32.dll" 26
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDEPLOY).lnk" "$INSTDIR\WeaselDeployer.exe" "/deploy" "$SYSDIR\shell32.dll" 144
@@ -463,20 +447,13 @@ Section "Uninstall"
 
   ; Remove files and uninstaller
   SetOutPath $TEMP
-  RMDir /r "$INSTDIR\data\dicts"
-  RMDir /r "$INSTDIR\data\lua"
-  RMDir /r "$INSTDIR\data\packages"
-  RMDir /r "$INSTDIR\data\licenses"
+  !if /FileExists "uninstall-base.nsh"
+    !include "uninstall-base.nsh"
+  !endif
   Delete  "$INSTDIR\data\opencc\*.*"
-  Delete  "$INSTDIR\data\preview\*.*"
   Delete  "$INSTDIR\data\*.*"
   Delete  "$INSTDIR\*.*"
-  Delete  "$INSTDIR\acrylic\x86\WeaselAcrylicAppSdk.dll"
-  Delete  "$INSTDIR\acrylic\x86\Microsoft.WindowsAppRuntime.Bootstrap.dll"
-  RMDir  "$INSTDIR\acrylic\x86"
-  RMDir  "$INSTDIR\acrylic"
   RMDir  "$INSTDIR\data\opencc"
-  RMDir  "$INSTDIR\data\preview"
   RMDir  "$INSTDIR\data"
   RMDir  "$INSTDIR"
   SetShellVarContext all

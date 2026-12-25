@@ -2,110 +2,91 @@
 //
 #include "stdafx.h"
 #include <WeaselUtility.h>
-#include <WeaselColorScheme.h>
-#include <array>
-#include <filesystem>
 #include <fstream>
+#include <vector>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
-#include "WanxiangModelManager.h"
-#include "WanxiangUpdateManager.h"
-#include "InputMethodIcon.h"
 #include <ShellScalingApi.h>
-
-#pragma comment(lib, "Shcore.lib")
 
 CAppModule _Module;
 
-static int Run(LPTSTR lpCmdLine);
+static int Run(int argc, wchar_t* argv[]);
 
-namespace {
-constexpr std::uintmax_t kSettingsWarmFileLimit = 2 * 1024 * 1024;
-constexpr size_t kSettingsWarmFileCount = 256;
-
-bool IsSettingsMetadata(const std::filesystem::path& path) {
-  const std::wstring name = path.filename().wstring();
-  if (name == L"default.yaml" || name == L"default.custom.yaml" ||
-      name == L"weasel.yaml" || name == L"weasel.custom.yaml") {
-    return true;
-  }
-  constexpr wchar_t suffix[] = L".schema.yaml";
-  return name.size() >= _countof(suffix) - 1 &&
-         name.compare(name.size() - (_countof(suffix) - 1),
-                      _countof(suffix) - 1, suffix) == 0;
+static bool IsOption(const std::wstring& value, const wchar_t* option) {
+  return _wcsicmp(value.c_str(), option) == 0;
 }
 
-void WarmSettingsDirectory(const std::filesystem::path& directory,
-                           size_t* warmed_files) {
-  if (!warmed_files || *warmed_files >= kSettingsWarmFileCount)
-    return;
-  std::error_code error;
-  for (std::filesystem::directory_iterator iterator(directory, error), end;
-       !error && iterator != end && *warmed_files < kSettingsWarmFileCount;
-       iterator.increment(error)) {
-    const auto& entry = *iterator;
-    if (!entry.is_regular_file(error) || error ||
-        !IsSettingsMetadata(entry.path())) {
-      error.clear();
-      continue;
-    }
-    const auto size = entry.file_size(error);
-    if (error || size > kSettingsWarmFileLimit) {
-      error.clear();
-      continue;
-    }
-    std::ifstream input(entry.path(), std::ios::binary);
-    std::array<char, 64 * 1024> buffer{};
-    while (input)
-      input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    ++*warmed_files;
+static int ShowHelp() {
+  WCHAR msg[2048] = {0};
+  if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,
+                 sizeof(msg) / sizeof(TCHAR))) {
+    std::wstring help(msg);
+    help.append(
+        L"\n\n/dict list - List user dictionaries\n"
+        L"/dict backup <dict> - Backup a user dictionary\n"
+        L"/dict restore <file> - Restore a user dictionary snapshot\n"
+        L"/dict export <dict> <file> - Export a user dictionary\n"
+        L"/dict import <dict> <file> - Import a user dictionary");
+    MessageBox(NULL, help.c_str(), L"Weasel Deployer",
+               MB_ICONINFORMATION | MB_OK);
+  } else {
+    MessageBox(NULL,
+               L"Usage: WeaselDeployer.exe [options]\n"
+               L"  /settings    Open custom settings\n"
+               L"  /official    Open original Weasel settings\n"
+               L"/? or /help\t\t- Show this help message\n"
+               L"/deploy\t\t- Update Workspace\n"
+               L"/dict\t\t- Manage dictionary\n"
+               L"/dict list\t\t- List user dictionaries\n"
+               L"/dict backup <dict>\t- Backup a user dictionary\n"
+               L"/dict restore <file>\t- Restore a user dictionary snapshot\n"
+               L"/dict export <dict> <file>\t- Export a user dictionary\n"
+               L"/dict import <dict> <file>\t- Import a user dictionary\n"
+               L"/sync\t\t- Sync user data\n"
+               L"/install\t\t- Install Weasel (Initial deployment)",
+               L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
   }
+  return 0;
 }
 
-void WarmSettingsMetadata() {
-  const ULONGLONG started = ::GetTickCount64();
-  size_t warmed_files = 0;
-  const auto shared = WeaselSharedDataPath();
-  const auto user = WeaselUserDataPath();
-  WarmSettingsDirectory(shared, &warmed_files);
-  WarmSettingsDirectory(user, &warmed_files);
-  WarmSettingsDirectory(user / L"build", &warmed_files);
-  LOG(INFO) << "Warmed " << warmed_files << " settings metadata files in "
-            << (::GetTickCount64() - started) << " ms.";
+static bool IsDictionaryCli(int argc, wchar_t* argv[]) {
+  return argc > 2 && IsOption(argv[1], L"/dict");
 }
-}  // namespace
 
-int APIENTRY _tWinMain(HINSTANCE hInstance,
-                       HINSTANCE hPrevInstance,
-                       LPTSTR lpCmdLine,
-                       int nCmdShow) {
-  UNREFERENCED_PARAMETER(hPrevInstance);
-
-  // The elevated branding writer is independent of the running settings UI:
-  // no deployer mutex, Rime initialization, user-profile writes or windows.
-  int argument_count = 0;
-  LPWSTR* arguments =
-      ::CommandLineToArgvW(::GetCommandLineW(), &argument_count);
-  if (arguments && argument_count >= 2 &&
-      !wcscmp(arguments[1], L"/input-method-icon")) {
-    DWORD result = ERROR_INVALID_PARAMETER;
-    try {
-      if (argument_count == 3)
-        result = input_method_icon::ApplyElevated(arguments[2]);
-    } catch (const std::exception&) {
-      result = ERROR_GEN_FAILURE;
+static void DetachGuiConsole() {
+  HWND console = GetConsoleWindow();
+  if (console) {
+    DWORD processes[64] = {0};
+    const DWORD count = GetConsoleProcessList(processes, _countof(processes));
+    if (count == 1 && processes[0] == GetCurrentProcessId()) {
+      ShowWindow(console, SW_HIDE);
     }
-    ::LocalFree(arguments);
-    return static_cast<int>(result);
   }
-  if (arguments)
-    ::LocalFree(arguments);
+  FreeConsole();
+}
 
-  // Establish DPI awareness before any window, font, or dialog resource is
-  // created.  The project setting alone did not emit a manifest resource in
-  // the packaged executable, which left Windows bitmap-scaling this UI.
-  ::SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+int wmain(int argc, wchar_t* argv[]) {
+  if (!IsDictionaryCli(argc, argv)) {
+    // The GUI entry points are launched from the tray or Explorer. Detach
+    // from the inherited or newly created console so those paths stay silent.
+    DetachGuiConsole();
+  }
 
+  // Launch the new settings UI before acquiring the shared deployer mutex.
+  // The stock dialogs remain available via /official, and all deployment
+  // and dictionary commands continue to use the upstream implementation.
+  if (argc == 1 || (argc == 2 && IsOption(argv[1], L"/settings"))) {
+    const auto settings =
+        WeaselSharedDataPath().parent_path() / L"WeaselSettings.exe";
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open",
+                                                settings.c_str(), nullptr,
+                                                nullptr, SW_SHOWNORMAL)) > 32)
+      return 0;
+  }
+
+  HINSTANCE hInstance = GetModuleHandle(NULL);
+  LoadWeaselLogLevelFromRegistry();
+  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
   LANGID langId = get_language_id();
   SetThreadUILanguage(langId);
   SetThreadLocale(langId);
@@ -121,7 +102,8 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
   // (MSLU) is used
   ::DefWindowProc(NULL, 0, 0, 0L);
 
-  AtlInitCommonControls(ICC_BAR_CLASSES | ICC_TAB_CLASSES | ICC_LINK_CLASS);
+  AtlInitCommonControls(
+      ICC_BAR_CLASSES);  // add flags to support other controls
 
   hRes = _Module.Init(NULL, hInstance);
   ATLASSERT(SUCCEEDED(hRes));
@@ -129,22 +111,13 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
 
   int ret = 0;
-  // The automatic package check is a network operation started by the tray
-  // service during sign-in.  It must not own the deployer UI lock: on a cold
-  // boot that made the first /input process exit before creating a window.
-  const bool package_check =
-      lpCmdLine && !wcscmp(L"/package-update-check", lpCmdLine);
-  HANDLE hMutex = CreateMutex(NULL, TRUE,
-                              package_check ? L"WeaselPackageUpdateCheckMutex"
-                                            : L"WeaselDeployerExclusiveMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    // A duplicate scheduled check has no work to do.  Interactive deployer
-    // commands retain the existing single-instance error semantics.
-    ret = package_check ? 0 : 1;
+    ret = 1;
   } else {
-    ret = Run(lpCmdLine);
+    ret = Run(argc, argv);
   }
 
   if (hMutex) {
@@ -156,120 +129,38 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
   return ret;
 }
 
-static int Run(LPTSTR lpCmdLine) {
+static int Run(int argc, wchar_t* argv[]) {
+  std::vector<std::wstring> args;
+  for (int i = 1; i < argc; ++i) {
+    args.emplace_back(argv[i]);
+  }
+
+  if (args.size() == 1 &&
+      (IsOption(args.front(), L"/?") || IsOption(args.front(), L"/help"))) {
+    return ShowHelp();
+  }
+
   Configurator configurator;
-
-  if (!wcscmp(L"/model-download-complete", lpCmdLine)) {
-    WanxiangModelManager model_manager;
-    const auto progress = model_manager.GetProgress();
-    if (progress.state != WanxiangModelManager::State::Transferred) {
-      LOG(ERROR)
-          << "Wanxiang model completion invoked without a transferred job.";
-      return 1;
-    }
-    std::wstring error;
-    if (!model_manager.CompleteDownload(&error)) {
-      LOG(ERROR) << "Failed to finalize the Wanxiang model download: "
-                 << wtou8(error);
-      return 1;
-    }
-    return 0;
-  }
-
-  if (!wcscmp(L"/package-update-check", lpCmdLine)) {
-    // This process is launched hidden after the tray is ready.  Reading the
-    // small settings metadata here primes the OS file cache for the first
-    // interactive settings launch without calling librime off its UI thread.
-    WarmSettingsMetadata();
-    const auto frequency =
-        WanxiangUpdateManager::LoadFrequency("wanxiang_lite");
-    if (!WanxiangUpdateManager::IsAutomaticCheckDue(frequency))
-      return 0;
-    const auto result = WanxiangUpdateManager::CheckNow();
-    if (!result.success) {
-      LOG(ERROR) << "Automatic Wanxiang update check failed: "
-                 << wtou8(result.error);
-      return 1;
-    }
-    if (result.scheme_update_available) {
-      LOG(INFO) << "A newer Wanxiang release is available: "
-                << wtou8(result.latest_tag);
-    }
-    if (result.model_update_available) {
-      LOG(INFO) << "A newer Wanxiang grammar model is available: "
-                << wtou8(result.latest_model_sha256) << " ("
-                << result.latest_model_size << " bytes)";
-    }
-    return 0;
-  }
-
-  if (!wcscmp(L"/?", lpCmdLine) || !wcscmp(L"/help", lpCmdLine)) {
-    WCHAR msg[1024] = {0};
-    if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,
-                   sizeof(msg) / sizeof(TCHAR))) {
-      MessageBox(NULL, msg, L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
-    } else {
-      MessageBox(NULL,
-                 L"Usage: WeaselDeployer.exe [options]\n"
-                 L"/acrylic-color - Set Acrylic color scheme\n"
-                 L"/acrylic-color-dark - Set dark Acrylic color scheme\n"
-                 L"/normal-color - Set normal color scheme\n"
-                 L"/normal-color-dark - Set dark normal color scheme\n"
-                 L"/? or /help		- Show this help message\n"
-                 L"/deploy		- Update Workspace\n"
-                 L"/dict		- Manage dictionary\n"
-                 L"/sync		- Sync user data\n"
-                 L"/install		- Install Weasel (Initial deployment)",
-                 L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
-    }
-    return 0;
-  }
-
-  // Settings must create their frame before Rime reads the user's schemas.
-  // ConfigureSettings performs that initialization after the first visible
-  // frame, so do not initialize the deployer on this path.
-  if (!wcscmp(L"/settings", lpCmdLine))
-    return configurator.Run(false);
-  if (!wcscmp(L"/input", lpCmdLine))
-    return configurator.Run(false);
-  if (!wcscmp(L"/fonts", lpCmdLine))
-    return configurator.ConfigureFonts();
-  if (!wcscmp(L"/layout-effects", lpCmdLine))
-    return configurator.ConfigureLayoutEffects();
-  if (!wcscmp(L"/status-icons", lpCmdLine))
-    return configurator.ConfigureStatusIcons();
-  if (!lpCmdLine[0])
-    return configurator.Run(false);
-
   configurator.Initialize();
 
-  if (!wcscmp(L"/acrylic-color", lpCmdLine))
-    return configurator.ConfigureColorScheme(
-        weasel::ColorSchemeTarget::Acrylic);
-  if (!wcscmp(L"/acrylic-color-dark", lpCmdLine))
-    return configurator.ConfigureColorScheme(
-        weasel::ColorSchemeTarget::AcrylicDark);
-  if (!wcscmp(L"/normal-color-dark", lpCmdLine))
-    return configurator.ConfigureColorScheme(
-        weasel::ColorSchemeTarget::NormalDark);
-  if (!wcscmp(L"/normal-color", lpCmdLine))
-    return configurator.ConfigureColorScheme(weasel::ColorSchemeTarget::Normal);
+  if (args.empty() ||
+      (args.size() == 1 && IsOption(args.front(), L"/official"))) {
+    return configurator.Run(false);
+  }
 
-  bool deployment_scheduled = !wcscmp(L"/deploy", lpCmdLine);
-  if (deployment_scheduled) {
+  if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
   }
 
-  bool dict_management = !wcscmp(L"/dict", lpCmdLine);
-  if (dict_management) {
-    return configurator.DictManagement();
+  if (IsOption(args.front(), L"/dict")) {
+    return configurator.DictManagement(
+        std::vector<std::wstring>(args.begin() + 1, args.end()));
   }
 
-  bool sync_user_dict = !wcscmp(L"/sync", lpCmdLine);
-  if (sync_user_dict) {
+  if (IsOption(args.front(), L"/sync") && args.size() == 1) {
     return configurator.SyncUserData();
   }
 
-  bool installing = !wcscmp(L"/install", lpCmdLine);
+  bool installing = IsOption(args.front(), L"/install") && args.size() == 1;
   return configurator.Run(installing);
 }

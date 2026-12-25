@@ -49,12 +49,7 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   /* Update */
   void UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
   void UpdateStyle(const weasel::UIStyle& sty);
-  void UpdateInputPosition(const RECT& rc,
-                           bool fromComposition,
-                           bool firstFrameConflict);
-  bool NeedsCompositionPosition() const {
-    return _ui->NeedsCompositionPosition();
-  }
+  void UpdateInputPosition(RECT const& rc);
   void Destroy();
   void DestroyAll();
   void StartUI();
@@ -92,6 +87,7 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   BOOL _pbShow;
   bool _uiStarted = false;
   weasel::UIStyle _style;
+  bool _ui_warmed_up = false;
 
   com_ptr<ITfContext> _pContextDocument;
 };

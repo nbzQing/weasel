@@ -30,7 +30,7 @@ WeaselTSF::WeaselTSF() {
   _fTestKeyDownPending = FALSE;
   _fTestKeyUpPending = FALSE;
 
-  _fCUASWorkaroundTested = FALSE;
+  _fCUASWorkaroundTested = _fCUASWorkaroundEnabled = FALSE;
 
   _cand = new CCandidateList(this);
 
@@ -124,6 +124,7 @@ STDMETHODIMP WeaselTSF::Deactivate() {
 STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
                                    TfClientId tfClientId,
                                    DWORD dwFlags) {
+  LoadWeaselLogLevelFromRegistry();
   com_ptr<ITfDocumentMgr> pDocMgrFocus;
   _activateFlags = dwFlags;
 

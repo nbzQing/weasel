@@ -1,0 +1,3 @@
+output/optional-profile/** -text
+*.rc -text
+*.sh text eol=lf

@@ -3,22 +3,22 @@
 #include "EditSession.h"
 #include "ResponseParser.h"
 #include "CandidateList.h"
-#include <CandidateFirstPosition.h>
 
 /* Start Composition */
 class CStartCompositionEditSession : public CEditSession {
  public:
   CStartCompositionEditSession(com_ptr<WeaselTSF> pTextService,
                                com_ptr<ITfContext> pContext,
-                               bool inlinePreeditEnabled)
-      : CEditSession(pTextService, pContext),
-        _inlinePreeditEnabled(inlinePreeditEnabled) {}
+                               BOOL fCUASWorkaroundEnabled)
+      : CEditSession(pTextService, pContext) {
+    _fCUASWorkaroundEnabled = fCUASWorkaroundEnabled;
+  }
 
   /* ITfEditSession */
   STDMETHODIMP DoEditSession(TfEditCookie ec);
 
  private:
-  bool _inlinePreeditEnabled;
+  BOOL _fCUASWorkaroundEnabled;
 };
 
 STDMETHODIMP CStartCompositionEditSession::DoEditSession(TfEditCookie ec) {
@@ -37,47 +37,33 @@ STDMETHODIMP CStartCompositionEditSession::DoEditSession(TfEditCookie ec) {
   if (_pContext->QueryInterface(IID_ITfContextComposition,
                                 (LPVOID*)&pContextComposition) != S_OK)
     return hr;
-  // Read the actual insertion point before the host edits its layout.
-  com_ptr<ITfContextView> startView;
-  RECT startExtent{};
-  BOOL empty = FALSE;
-  BOOL clipped = FALSE;
-  if (!_inlinePreeditEnabled || !pRangeComposition ||
-      pRangeComposition->IsEmpty(ec, &empty) != S_OK || !empty ||
-      _pContext->GetActiveView(&startView) != S_OK || !startView ||
-      startView->GetTextExt(ec, pRangeComposition, &startExtent, &clipped) !=
-          S_OK ||
-      clipped || !weasel::IsCaretExtent(startExtent)) {
-    startView.Release();
-  }
-
   if ((pContextComposition->StartComposition(
            ec, pRangeComposition, _pTextService, &pComposition) == S_OK) &&
       (pComposition != NULL)) {
     _pTextService->_SetComposition(pComposition);
-    _pTextService->_compositionStartView = startView;
-    _pTextService->_compositionStartExtent = startExtent;
-    // CUAS needs a non-empty range to return the initial text extent.
-    if (!_inlinePreeditEnabled)
-      pRangeComposition->SetText(ec, TF_ST_CORRECTION, L" ", 1);
 
     /* set selection */
     TF_SELECTION tfSelection;
-    pRangeComposition->Collapse(
-        ec, _inlinePreeditEnabled ? TF_ANCHOR_END : TF_ANCHOR_START);
+    pRangeComposition->Collapse(ec, TF_ANCHOR_END);
     tfSelection.range = pRangeComposition;
     tfSelection.style.ase = TF_AE_NONE;
     tfSelection.style.fInterimChar = FALSE;
     _pContext->SetSelection(ec, 1, &tfSelection);
+
+    // The old composition's range is still visible while its asynchronous
+    // end session is pending. Position only after the new composition has
+    // actually been created, not from the response handler's stale range.
+    _pTextService->_UpdateCompositionWindow(_pContext);
   }
 
   return hr;
 }
 
-void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext) {
+void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext,
+                                  BOOL fCUASWorkaroundEnabled) {
   com_ptr<CStartCompositionEditSession> pStartCompositionEditSession;
-  pStartCompositionEditSession.Attach(new CStartCompositionEditSession(
-      this, pContext, _cand->style().inline_preedit));
+  pStartCompositionEditSession.Attach(
+      new CStartCompositionEditSession(this, pContext, fCUASWorkaroundEnabled));
   _cand->StartUI();
   if (pStartCompositionEditSession != nullptr) {
     HRESULT hr;
@@ -113,16 +99,11 @@ STDMETHODIMP CEndCompositionEditSession::DoEditSession(TfEditCookie ec) {
   if (!_pTextService || !_pContext)
     return S_OK;
 
+  _pTextService->_ClearCompositionDisplayAttributes(ec, _pContext);
+
   com_ptr<ITfRange> pCompositionRange;
-  // This session owns the composition being ended. The service may already
-  // have no current composition, or may be composing new text by now.
-  if (_pComposition->GetRange(&pCompositionRange) == S_OK &&
-      pCompositionRange != nullptr) {
-    _pTextService->_ClearCompositionDisplayAttributes(ec, _pContext,
-                                                      pCompositionRange);
-    if (_clear)
-      pCompositionRange->SetText(ec, 0, L"", 0);
-  }
+  if (_clear && _pComposition->GetRange(&pCompositionRange) == S_OK)
+    pCompositionRange->SetText(ec, 0, L"", 0);
 
   // Drop ownership before EndComposition(). Some applications notify
   // OnCompositionTerminated synchronously while the old composition ends.
@@ -139,95 +120,20 @@ void WeaselTSF::_EndComposition(com_ptr<ITfContext> pContext,
                                 BOOL clear,
                                 BOOL endUI) {
   CEndCompositionEditSession* pEditSession;
-  HRESULT hr = E_FAIL;
+  HRESULT hr;
   com_ptr<ITfComposition> pComposition = _pComposition;
 
   if (endUI)
     _cand->EndUI();
-  if (!pContext || !pComposition)
-    return;
   if ((pEditSession = new CEndCompositionEditSession(
            this, pContext, pComposition, clear)) != NULL) {
-    const HRESULT requestHr = pContext->RequestEditSession(
-        _tfClientId, pEditSession, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
-    // Once TSF accepts cleanup, stop blocking fresh input on the old object.
-    // A synchronous session already finalized it; a deferred session owns
-    // its own object and cleans only the captured range, even if a newer
-    // composition has since started. A rejected request retains ownership.
-    if (SUCCEEDED(requestHr) && SUCCEEDED(hr) &&
-        _IsCurrentComposition(pComposition))
-      _FinalizeComposition();
+    pContext->RequestEditSession(_tfClientId, pEditSession,
+                                 TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
     pEditSession->Release();
   }
 }
 
 /* Get Text Extent */
-namespace {
-bool StartsInBounds(const RECT& bounds, const RECT& extent) {
-  return extent.left >= bounds.left && extent.left <= bounds.right &&
-         extent.top >= bounds.top && extent.top <= bounds.bottom;
-}
-
-bool ToPhysicalBounds(HWND window, const RECT& bounds, RECT& physical) {
-  POINT start{bounds.left, bounds.top};
-  POINT end{bounds.right, bounds.bottom};
-  if (!::LogicalToPhysicalPointForPerMonitorDPI(window, &start) ||
-      !::LogicalToPhysicalPointForPerMonitorDPI(window, &end))
-    return false;
-  physical = {start.x, start.y, end.x, end.y};
-  return true;
-}
-
-bool IsAboveDocument(const RECT& document, const RECT& extent) {
-  return !::IsRectEmpty(&document) && extent.bottom < document.top &&
-         extent.right >= document.left && extent.left <= document.right;
-}
-
-bool IsPreLayoutExtent(ITfContextView* view, HWND window, const RECT& extent) {
-  RECT document{};
-  if (view->GetScreenExt(&document) != S_OK ||
-      !IsAboveDocument(document, extent))
-    return false;
-  // Some TSF hosts report the display bounds in window-logical units.
-  // Only discard an extent when mapping the bounds cannot put it in the view.
-  RECT physical{};
-  return !window || !ToPhysicalBounds(window, document, physical) ||
-         IsAboveDocument(physical, extent);
-}
-
-bool IsInDocumentWindow(HWND document, HWND window) {
-  return window && (document == window || ::IsChild(document, window));
-}
-
-void UseDocumentCaretIfOutsideView(HWND document, RECT& extent) {
-  RECT bounds{};
-  if (!document || !::GetWindowRect(document, &bounds) ||
-      StartsInBounds(bounds, extent))
-    return;
-  RECT physical{};
-  if (ToPhysicalBounds(document, bounds, physical) &&
-      StartsInBounds(physical, extent))
-    return;
-
-  const DWORD thread = ::GetWindowThreadProcessId(document, nullptr);
-  GUITHREADINFO info{sizeof(info)};
-  if (!thread || !::GetGUIThreadInfo(thread, &info) ||
-      !IsInDocumentWindow(document, info.hwndFocus) ||
-      !IsInDocumentWindow(document, info.hwndCaret) ||
-      info.rcCaret.top >= info.rcCaret.bottom)
-    return;
-
-  POINT start{info.rcCaret.left, info.rcCaret.top};
-  POINT end{info.rcCaret.right, info.rcCaret.bottom};
-  if (!::ClientToScreen(info.hwndCaret, &start) ||
-      !::ClientToScreen(info.hwndCaret, &end))
-    return;
-  const RECT caret{start.x, start.y, end.x, end.y};
-  if (StartsInBounds(bounds, caret))
-    extent = caret;
-}
-}  // namespace
-
 class CGetTextExtentEditSession : public CEditSession {
  public:
   CGetTextExtentEditSession(com_ptr<WeaselTSF> pTextService,
@@ -235,11 +141,13 @@ class CGetTextExtentEditSession : public CEditSession {
                             com_ptr<ITfContextView> pContextView,
                             com_ptr<ITfComposition> pComposition,
                             bool enhancedPosition)
-      : CEditSession(pTextService, pContext),
-        _pContextView(pContextView),
-        _pComposition(pComposition),
-        _enhancedPosition(enhancedPosition) {}
+      : CEditSession(pTextService, pContext) {
+    _pContextView = pContextView;
+    _pComposition = pComposition;
+    _enhancedPosition = enhancedPosition;
+  }
 
+  /* ITfEditSession */
   STDMETHODIMP DoEditSession(TfEditCookie ec);
 
  private:
@@ -249,101 +157,83 @@ class CGetTextExtentEditSession : public CEditSession {
 };
 
 STDMETHODIMP CGetTextExtentEditSession::DoEditSession(TfEditCookie ec) {
-  // A read queued for a closed composition cannot position its replacement.
-  if ((_pComposition && !_pTextService->_IsCurrentComposition(_pComposition)) ||
-      (!_pComposition && _pTextService->_IsComposing()))
+  if (!_pTextService->_IsCurrentComposition(_pComposition))
     return S_OK;
+  com_ptr<ITfInsertAtSelection> pInsertAtSelection;
+  com_ptr<ITfRange> pRange;
+  RECT rc{};
+  BOOL fClipped;
+  TF_SELECTION selection{};
+  ULONG nSelection = 0;
 
-  com_ptr<ITfInsertAtSelection> insertAtSelection;
   if (FAILED(_pContext->QueryInterface(IID_ITfInsertAtSelection,
-                                       (void**)&insertAtSelection)))
+                                       (LPVOID*)&pInsertAtSelection)))
+    return E_FAIL;
+  if (FAILED(_pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection,
+                                     &nSelection)))
     return E_FAIL;
 
-  TF_SELECTION selection = {};
-  ULONG count = 0;
-  const HRESULT hr =
-      _pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &count);
-  com_ptr<ITfRange> selectionRange;
-  selectionRange.Attach(selection.range);
-  if (FAILED(hr))
-    return E_FAIL;
-
-  com_ptr<ITfRange> compositionRange;
-  ITfRange* range = selectionRange;
-  bool atCompositionStart = false;
-  if (_pComposition && _pComposition->GetRange(&compositionRange) == S_OK &&
-      compositionRange) {
-    atCompositionStart =
-        compositionRange->Collapse(ec, TF_ANCHOR_START) == S_OK;
-    range = compositionRange;
-  }
-  if (!range)
-    return S_OK;
-
-  RECT rc = {};
-  BOOL clipped = FALSE;
-  if (_pContextView->GetTextExt(ec, range, &rc, &clipped) != S_OK ||
-      (rc.left == 0 && rc.top == 0))
-    return S_OK;
-
-  const RECT rawPosition = rc;
-  const bool needsFirstPosition =
-      _pComposition && _pTextService->_NeedsCompositionPosition();
-  if (needsFirstPosition || _enhancedPosition) {
-    HWND document = nullptr;
-    if (_pContextView->GetWnd(&document) != S_OK)
-      document = nullptr;
-    // Wait for a later TSF layout read if the provisional text extent is
-    // above the document (for example, a worksheet still entering edit mode).
-    if (needsFirstPosition && IsPreLayoutExtent(_pContextView, document, rc))
+  com_ptr<ITfRange> selected;
+  selected.Attach(selection.range);
+  if (_pComposition->GetRange(&pRange) == S_OK && pRange) {
+    pRange->Collapse(ec, TF_ANCHOR_START);
+  } else {
+    if (!nSelection || !selected)
       return S_OK;
-    if (_enhancedPosition)
-      UseDocumentCaretIfOutsideView(document, rc);
+    pRange = selected;
   }
 
-  if ((_pComposition && !_pTextService->_IsCurrentComposition(_pComposition)) ||
-      (!_pComposition && _pTextService->_IsComposing()))
-    return S_OK;
-  const bool firstFrameConflict =
-      needsFirstPosition && atCompositionStart && !clipped &&
-      EqualRect(&rawPosition, &rc) &&
-      _pTextService->_compositionStartView == _pContextView &&
-      weasel::HasHorizontalCaretConflict(_pTextService->_compositionStartExtent,
-                                         rc);
-  _pTextService->_SetCompositionPosition(rc, _pComposition != nullptr,
-                                         firstFrameConflict);
+  weasel::EditorDpiScope scope(_enhancedPosition ? ::GetFocus() : nullptr);
+  if (_pContextView->GetTextExt(ec, pRange, &rc, &fClipped) == S_OK &&
+      (rc.left != 0 || rc.top != 0) &&
+      _pTextService->_IsCurrentComposition(_pComposition)) {
+    _pTextService->_SetCompositionPosition(rc, _enhancedPosition);
+  }
   return S_OK;
 }
 
 /* Composition Window Handling */
 BOOL WeaselTSF::_UpdateCompositionWindow(com_ptr<ITfContext> pContext) {
-  com_ptr<ITfContextView> view;
-  if (!pContext || pContext->GetActiveView(&view) != S_OK || !view)
+  com_ptr<ITfContextView> pContextView;
+  if (pContext->GetActiveView(&pContextView) != S_OK)
     return FALSE;
   com_ptr<CGetTextExtentEditSession> pEditSession;
-  pEditSession.Attach(new CGetTextExtentEditSession(
-      this, pContext, view, _pComposition, _cand->style().enhanced_position));
-  HRESULT hr = E_FAIL;
+  pEditSession.Attach(
+      new CGetTextExtentEditSession(this, pContext, pContextView, _pComposition,
+                                    _cand->style().enhanced_position));
+  if (pEditSession == NULL) {
+    return FALSE;
+  }
+  HRESULT hr;
   pContext->RequestEditSession(_tfClientId, pEditSession,
                                TF_ES_ASYNCDONTCARE | TF_ES_READ, &hr);
   return SUCCEEDED(hr);
 }
 
-bool WeaselTSF::_NeedsCompositionPosition() const {
-  return _cand->NeedsCompositionPosition();
-}
-
-void WeaselTSF::_SetCompositionPosition(const RECT& rc,
-                                        bool fromComposition,
-                                        bool firstFrameConflict) {
-  // Preserve the native CUAS workaround on the first point-like rectangle.
+void WeaselTSF::_SetCompositionPosition(RECT rc, bool enhanced) {
+  /* Test if rect is valid.
+   * If it is invalid during CUAS test, we need to apply CUAS workaround */
   if (!_fCUASWorkaroundTested) {
     _fCUASWorkaroundTested = TRUE;
-    if (rc.top == rc.bottom)
+    if (rc.top == rc.bottom) {
+      _fCUASWorkaroundEnabled = TRUE;
       return;
+    }
   }
+  if (enhanced)
+    _anchor.Resolve(::GetFocus(), rc);
   m_client.UpdateInputPosition(rc);
-  _cand->UpdateInputPosition(rc, fromComposition, firstFrameConflict);
+  _cand->UpdateInputPosition(rc);
+  _FlushPendingUI();
+}
+
+void WeaselTSF::_FlushPendingUI() {
+  if (!_hasPendingUI || !_pendingUIContext)
+    return;
+  auto context = std::move(_pendingUIContext);
+  auto status = _pendingUIStatus;
+  _hasPendingUI = false;
+  _UpdateUI(*context, status);
 }
 
 /* Inline Preedit */
@@ -489,7 +379,6 @@ void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext) {
   _pEditSessionContext->RequestEditSession(
       _tfClientId, this, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
   _async_edit = !!(hr == TF_S_ASYNC);
-  _UpdateCompositionWindow(pContext);
 }
 
 /* Composition State */
@@ -520,18 +409,21 @@ void WeaselTSF::_AbortComposition(bool clear) {
   m_client.ClearComposition();
   if (_IsComposing()) {
     _EndComposition(_pEditSessionContext, clear);
+  } else {
+    // The host may terminate the TSF composition before focus-loss cleanup.
+    // End the candidate UI even when the composition pointer is already gone.
+    _cand->EndUI();
   }
   _committed = TRUE;
   _cand->Destroy();
 }
 
 void WeaselTSF::_FinalizeComposition() {
-  _compositionStartView.Release();
   _pComposition = nullptr;
 }
 
 void WeaselTSF::_SetComposition(com_ptr<ITfComposition> pComposition) {
-  _compositionStartView.Release();
+  _anchor = {};
   _pComposition = pComposition;
 }
 

@@ -1,22 +1,17 @@
 #pragma once
 #include <ResponseParser.h>
 #include <functional>
-#include <utility>
 
 namespace weasel {
 
 template <typename T>
-bool TryDeserialize(boost::archive::text_wiarchive& ia, T& t) {
-  T decoded = t;
+void TryDeserialize(boost::archive::text_wiarchive& ia, T& t) {
   try {
-    ia >> decoded;
-    t = std::move(decoded);
-    return true;
+    ia >> t;
   } catch (const boost::archive::archive_exception& e) {
     const std::string msg =
-        std::string("IPC deserialization failed: ") + e.what() + "\n";
-    ::OutputDebugStringA(msg.c_str());
-    return false;
+        std::string("boost::archive::archive_exception: ") + e.what();
+    MessageBoxA(NULL, msg.c_str(), "IPC exception", MB_OK | MB_ICONERROR);
   }
 }
 class Deserializer {

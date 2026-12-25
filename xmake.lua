@@ -11,14 +11,15 @@ add_defines("MSVC")
 add_defines(
   "VERSION_MAJOR=" .. (os.getenv("VERSION_MAJOR") or "0"),
   "VERSION_MINOR=" .. (os.getenv("VERSION_MINOR") or "0"),
-  "VERSION_PATCH=" .. (os.getenv("VERSION_PATCH") or "0")
+  "VERSION_PATCH=" .. (os.getenv("VERSION_PATCH") or "0"),
+  "PRODUCT_VERSION=" .. (os.getenv("PRODUCT_VERSION") or "0.0.0.0")
 )
 
 add_includedirs("$(projectdir)/include")
 -- 设置Boost库的全局路径
 boost_root = os.getenv("BOOST_ROOT")
 boost_include_path = boost_root
-boost_lib_path = os.getenv("BOOST_LIB_PATH") or (boost_root .. "/stage/lib")
+boost_lib_path = boost_root .. "/stage/lib"
 add_includedirs(boost_include_path)
 add_linkdirs(boost_lib_path)
 add_cxflags("/utf-8 /MP /O2 /Oi /Gm- /EHsc /MT /GS /Gy /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /external:W3 /Gd /TP")
@@ -52,10 +53,9 @@ end
 add_links("atls", "shell32", "advapi32", "gdi32", "user32", "uuid", "ole32")
 
 includes("WeaselIPC", "WeaselUI", "WeaselTSF")
-includes("test/FontSettingsRuntimeProbe")
 
 if is_arch("x64") or is_arch("x86") then
-  includes("RimeWithWeasel", "WeaselIPCServer", "WeaselServer", "WeaselDeployer")
+  includes("RimeWithWeasel", "WeaselIPCServer", "WeaselServer", "WeaselDeployer", "WeaselSettings")
 end
 
 if is_arch("x86") then
@@ -68,7 +68,6 @@ if is_mode("debug") then
 else
   add_cxflags("/GL")
   add_ldflags("/LTCG /INCREMENTAL:NO", {force = true})
-  add_shflags("/LTCG /INCREMENTAL:NO", {force = true})
 end
 
 rule("subcmd")
@@ -83,11 +82,12 @@ rule("subwin")
 rule("add_rcfiles")
   on_load(function(target)
     target:add("files", path.join(target:scriptdir(), "*.rc"),
-      {defines = {"VERSION_MAJOR=" .. os.getenv("VERSION_MAJOR"),
-      "VERSION_MINOR=" .. os.getenv("VERSION_MINOR"),
-      "VERSION_PATCH=" .. os.getenv("VERSION_PATCH"),
-      "FILE_VERSION=" .. os.getenv("FILE_VERSION"),
-      "PRODUCT_VERSION=" .. os.getenv("PRODUCT_VERSION")
+      {defines = {"VERSION_MAJOR=" .. (os.getenv("VERSION_MAJOR") or "0"),
+      "VERSION_MINOR=" .. (os.getenv("VERSION_MINOR") or "0"),
+      "VERSION_PATCH=" .. (os.getenv("VERSION_PATCH") or "0"),
+      "VERSION_BUILD=" .. (os.getenv("VERSION_BUILD") or "0"),
+      "FILE_VERSION=" .. (os.getenv("FILE_VERSION") or "\"0.0.0.0\""),
+      "PRODUCT_VERSION=" .. (os.getenv("PRODUCT_VERSION") or "\"0.0.0.0\"")
     }})
   end)
 rule("use_weaselconstants")
@@ -108,6 +108,7 @@ rule("use_weaselconstants")
         "/dVERSION_MAJOR=" .. (os.getenv("VERSION_MAJOR") or "0"),
         "/dVERSION_MINOR=" .. (os.getenv("VERSION_MINOR") or "0"),
         "/dVERSION_PATCH=" .. (os.getenv("VERSION_PATCH") or "0"),
+        "/dVERSION_BUILD=" .. (os.getenv("VERSION_BUILD") or "0"),
         "/dFILE_VERSION=" .. (os.getenv("FILE_VERSION") or "\"0.0.0.0\""),
         "/dPRODUCT_VERSION=" .. (os.getenv("PRODUCT_VERSION") or "\"0.0.0.0\"")
       })

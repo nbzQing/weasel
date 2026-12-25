@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include <WeaselUserSettings.h>
+#include <WeaselStatusImage.h>
 #include <resource.h>
 #include <thread>
 #include <shellapi.h>
@@ -6,42 +8,33 @@
 #include "LanguageBar.h"
 #include "CandidateList.h"
 #include <WeaselUtility.h>
-#include <WeaselUserSettings.h>
-#include <WeaselMenu.h>
-#include <WeaselMenuPlacement.h>
 
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
-namespace {
-HICON LoadStatusIconFile(const std::wstring& path) {
-  if (path.empty() ||
-      ::GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-    return nullptr;
+static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
+  /* NOTE: Only limited functions are supported */
+  int N = GetMenuItemCount(hMenu);
+  for (int i = 0; i < N; i++) {
+    MENUITEMINFO mii;
+    mii.cbSize = sizeof(MENUITEMINFO);
+    mii.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING;
+    mii.dwTypeData = NULL;
+    if (GetMenuItemInfo(hMenu, i, TRUE, &mii)) {
+      UINT id = mii.wID;
+      if (mii.fType == MFT_SEPARATOR)
+        pTfMenu->AddMenuItem(id, TF_LBMENUF_SEPARATOR, NULL, NULL, NULL, 0,
+                             NULL);
+      else if (mii.fType == MFT_STRING) {
+        mii.dwTypeData = (LPWSTR)malloc(sizeof(WCHAR) * (mii.cch + 1));
+        mii.cch++;
+        if (GetMenuItemInfo(hMenu, i, TRUE, &mii))
+          pTfMenu->AddMenuItem(id, 0, NULL, NULL, mii.dwTypeData, mii.cch,
+                               NULL);
+        free(mii.dwTypeData);
+      }
+    }
   }
-  return reinterpret_cast<HICON>(::LoadImageW(
-      nullptr, path.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
-      GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE));
 }
-
-HICON LoadStatusIconResource(UINT resource) {
-  return reinterpret_cast<HICON>(::LoadImageW(
-      g_hInst, MAKEINTRESOURCEW(resource), IMAGE_ICON,
-      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
-}
-
-HICON LoadResolvedStatusIcon(const std::wstring& schema_override,
-                             const std::wstring& global,
-                             UINT fallback) {
-  if (!schema_override.empty() &&
-      !weasel::StatusIconUsesGlobal(schema_override)) {
-    if (HICON icon = LoadStatusIconFile(schema_override))
-      return icon;
-  }
-  if (HICON icon = LoadStatusIconFile(global))
-    return icon;
-  return LoadStatusIconResource(fallback);
-}
-}  // namespace
 
 static LPCWSTR GetWeaselRegName() {
   LPCWSTR WEASEL_REG_NAME_;
@@ -62,16 +55,16 @@ CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
                                        REFGUID guid,
                                        weasel::UIStyle& style)
     : _status(0),
-      ascii_mode(false),
-      caps_lock((::GetKeyState(VK_CAPITAL) & 1) != 0),
       _style(style),
-      _schema_id() {
+      _current_schema_zhung_icon(),
+      _current_schema_ascii_icon() {
   DllAddRef();
 
   _pLangBarItemSink = NULL;
   _cRef = 1;
   _pTextService = pTextService;
   _guid = guid;
+  ascii_mode = false;
 }
 
 CLangBarItemButton::~CLangBarItemButton() {
@@ -180,14 +173,12 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
       } else {
         menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
       }
-      if (!menu)
-        return S_OK;
       HMENU popupMenu = GetSubMenu(menu, 0);
-      _quick_menu.Populate(popupMenu, _pTextService->_GetQuickSwitches());
-      UINT wID = weasel::TrackTrayMenu(popupMenu, pt, hwnd,
-                                       TPM_NONOTIFY | TPM_RETURNCMD, prcArea);
+      UINT wID = TrackPopupMenuEx(
+          popupMenu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
+          pt.y, hwnd, NULL);
       DestroyMenu(menu);
-      OnMenuSelect(wID);
+      _pTextService->_HandleLangBarMenuSelect(wID);
     }
   }
   return S_OK;
@@ -195,37 +186,32 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
 
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
   HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
-  if (!menu)
-    return E_FAIL;
   HMENU popupMenu = GetSubMenu(menu, 0);
-  _quick_menu.Populate(popupMenu, _pTextService->_GetQuickSwitches());
-  const HRESULT result = weasel::CopyMenuToTfMenu(popupMenu, pMenu);
+  HMENU2ITfMenu(popupMenu, pMenu);
   DestroyMenu(menu);
-  return result;
+  return S_OK;
 }
 
 STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
-  if (!_quick_menu.HandleCommand(
-          wID, [this](const weasel::QuickSwitchSnapshot& snapshot,
-                      int schema_index, int state) {
-            return _pTextService->_SelectQuickSwitch(snapshot, schema_index,
-                                                     state);
-          }))
-    _pTextService->_HandleLangBarMenuSelect(wID);
+  _pTextService->_HandleLangBarMenuSelect(wID);
   return S_OK;
 }
 
 STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
   if (!phIcon)
-    return E_INVALIDARG;
-  const auto global = weasel::StatusIconSettings::Load();
-  const auto schema = weasel::SchemaStatusIconSettings::Load(_schema_id);
-  if (caps_lock)
-    *phIcon = LoadResolvedStatusIcon(schema.caps, global.caps, IDI_CAPS);
-  else if (ascii_mode)
-    *phIcon = LoadResolvedStatusIcon(schema.ascii, global.english, IDI_EN);
-  else
-    *phIcon = LoadResolvedStatusIcon(schema.chinese, global.chinese, IDI_ZH);
+    return E_POINTER;
+  const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
+  const auto path = weasel::StatusIconPath(
+      _schema_id, ascii_mode, caps,
+      ascii_mode ? _style.current_ascii_icon : _style.current_zhung_icon);
+  const int width = GetSystemMetrics(SM_CXSMICON);
+  const int height = GetSystemMetrics(SM_CYSMICON);
+  *phIcon = weasel::LoadStatusImage(path, width, height);
+  if (!*phIcon) {
+    const UINT icon = caps ? IDI_CAPS : ascii_mode ? IDI_EN : IDI_ZH;
+    *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(icon), IMAGE_ICON,
+                                width, height, LR_SHARED);
+  }
   return (*phIcon == NULL) ? E_FAIL : S_OK;
 }
 
@@ -259,19 +245,19 @@ STDMETHODIMP CLangBarItemButton::UnadviseSink(DWORD dwCookie) {
 }
 
 void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {
-  ascii_mode = stat.ascii_mode;
   _schema_id = stat.schema_id;
+  if (stat.ascii_mode != ascii_mode) {
+    ascii_mode = stat.ascii_mode;
+  }
+  if (_current_schema_zhung_icon != _style.current_zhung_icon) {
+    _current_schema_zhung_icon = _style.current_zhung_icon;
+  }
+  if (_current_schema_ascii_icon != _style.current_ascii_icon) {
+    _current_schema_ascii_icon = _style.current_ascii_icon;
+  }
   if (_pLangBarItemSink) {
     _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
   }
-}
-
-void CLangBarItemButton::UpdateCapsLockState(bool enabled) {
-  if (caps_lock == enabled)
-    return;
-  caps_lock = enabled;
-  if (_pLangBarItemSink)
-    _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
 }
 
 void CLangBarItemButton::SetLangbarStatus(DWORD dwStatus, BOOL fSet) {
@@ -300,16 +286,6 @@ std::wstring WeaselTSF::_GetRootDir() {
   std::wstring dir{};
   RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot", dir);
   return dir;
-}
-
-weasel::QuickSwitchSnapshot WeaselTSF::_GetQuickSwitches() {
-  return m_client.GetQuickSwitches();
-}
-
-bool WeaselTSF::_SelectQuickSwitch(const weasel::QuickSwitchSnapshot& snapshot,
-                                   int schema_index,
-                                   int state) {
-  return m_client.SelectQuickSwitch(snapshot, schema_index, state);
 }
 
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
@@ -435,11 +411,6 @@ void WeaselTSF::_UpdateLanguageBar(weasel::Status stat) {
   _SetCompartmentDWORD(flags, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION);
 
   _pLangBarButton->UpdateWeaselStatus(stat);
-}
-
-void WeaselTSF::_UpdateCapsLockState(bool enabled) {
-  if (_pLangBarButton)
-    _pLangBarButton->UpdateCapsLockState(enabled);
 }
 
 void WeaselTSF::_ShowLanguageBar(BOOL show) {

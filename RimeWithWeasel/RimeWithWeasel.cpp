@@ -1,12 +1,9 @@
 ﻿#include "stdafx.h"
-#include <logging.h>
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
+#include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
-#include <WeaselUserSettings.h>
-#include <WeaselColorScheme.h>
-#include <WeaselSwitches.h>
 
 #include <filesystem>
 #include <map>
@@ -14,15 +11,10 @@
 #include <vector>
 #include <regex>
 #include <rime_api.h>
+#include <WeaselUserSettings.h>
+#include <WeaselColorScheme.h>
 
 #define TRANSPARENT_COLOR 0x00000000
-#define ARGB2ABGR(value)                                 \
-  ((value & 0xff000000) | ((value & 0x000000ff) << 16) | \
-   (value & 0x0000ff00) | ((value & 0x00ff0000) >> 16))
-#define RGBA2ABGR(value)                                   \
-  (((value & 0xff) << 24) | ((value & 0xff000000) >> 24) | \
-   ((value & 0x00ff0000) >> 8) | ((value & 0x0000ff00) << 8))
-typedef enum { COLOR_ABGR = 0, COLOR_ARGB, COLOR_RGBA } ColorFormat;
 
 using namespace weasel;
 
@@ -45,6 +37,7 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
       m_global_ascii_mode(false),
       m_show_notifications_time(1200),
       _UpdateUICallback(NULL) {
+  LOG(INFO) << "constructing RimeWithWeaselHandler";
   m_ui->InServer() = true;
   rime_api = rime_get_api();
   assert(rime_api);
@@ -57,7 +50,9 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
     }
   }
   m_pid = (m_pid << (31 - msbit));
+  LOG(INFO) << "setting up Rime traits";
   _Setup();
+  LOG(INFO) << "RimeWithWeaselHandler constructed";
 }
 
 RimeWithWeaselHandler::~RimeWithWeaselHandler() {
@@ -99,7 +94,7 @@ void RimeWithWeaselHandler::_Setup() {
   std::string distribution_name = wtou8(get_weasel_ime_name());
   weasel_traits.distribution_name = distribution_name.c_str();
   weasel_traits.distribution_code_name = WEASEL_CODE_NAME;
-  weasel_traits.distribution_version = WEASEL_VERSION;
+  weasel_traits.distribution_version = WEASEL_PRODUCT_VERSION;
   weasel_traits.app_name = "rime.weasel";
   std::string log_dir = WeaselLogPath().u8string();
   weasel_traits.log_dir = log_dir.c_str();
@@ -114,9 +109,12 @@ void RimeWithWeaselHandler::Initialize() {
   }
 
   LOG(INFO) << "Initializing la rime.";
+  LOG(INFO) << "calling rime_api->initialize";
   rime_api->initialize(NULL);
+  LOG(INFO) << "starting Rime maintenance";
   if (rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
+    LOG(INFO) << "waiting for Rime maintenance";
     rime_api->join_maintenance_thread();
   }
 
@@ -125,9 +123,9 @@ void RimeWithWeaselHandler::Initialize() {
     if (m_ui) {
       _UpdateUIStyle(&config, m_ui, true);
       _UpdateShowNotifications(&config, true);
-      const auto user_settings = UserSettings::Load();
-      m_current_dark_mode = ResolveAppearanceDarkMode(
-          user_settings.appearance_theme_mode, IsUserDarkMode() != FALSE);
+      const auto prefs = weasel::UserSettings::Load();
+      m_current_dark_mode = weasel::ResolveAppearanceDarkMode(
+          prefs.appearance_theme_mode, IsUserDarkMode());
       if (m_current_dark_mode) {
         const int BUF_SIZE = 255;
         char buffer[BUF_SIZE + 1] = {0};
@@ -137,10 +135,14 @@ void RimeWithWeaselHandler::Initialize() {
           _UpdateUIStyleColor(&config, m_ui->style(), color_name);
         }
       }
-      m_current_acrylic = user_settings.acrylic;
-      _LoadPaletteSources(&config);
+      const auto selected = weasel::ModeColorScheme(
+          rime_api, &config, prefs.acrylic, m_current_dark_mode);
+      if (!selected.empty())
+        _UpdateUIStyleColor(&config, m_ui->style(), selected);
       m_base_style = m_ui->style();
-      _ApplyModeColorScheme(m_ui->style());
+      // Warm up UI resources with finalized style to avoid first-show latency.
+      m_ui->Refresh();
+      m_ui->Hide();
     }
     Bool global_ascii = false;
     if (rime_api->config_get_bool(&config, "global_ascii", &global_ascii))
@@ -156,11 +158,9 @@ void RimeWithWeaselHandler::Initialize() {
 
 void RimeWithWeaselHandler::Finalize() {
   m_active_session = 0;
-  m_last_input_session = 0;
   m_disabled = true;
   m_session_status_map.clear();
   LOG(INFO) << "Finalizing la rime.";
-  m_palette_catalog.Clear();
   rime_api->finalize();
 }
 
@@ -221,7 +221,6 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
   _UpdateUI(ipc_id);
   add_session = false;
   m_active_session = ipc_id;
-  m_last_input_session = ipc_id;
   return ipc_id;
 }
 
@@ -235,20 +234,18 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
   rime_api->destroy_session(to_session_id(ipc_id));
   m_session_status_map.erase(ipc_id);
   m_active_session = 0;
-  if (m_last_input_session == ipc_id)
-    m_last_input_session = 0;
   return 0;
 }
 
 void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
-  if (m_disabled || !m_ui)
-    return;
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
       _UpdateUIStyle(&config, m_ui, true);
-      m_current_dark_mode = darkMode;
-      if (darkMode) {
+      const auto prefs = weasel::UserSettings::Load();
+      m_current_dark_mode = weasel::ResolveAppearanceDarkMode(
+          prefs.appearance_theme_mode, darkMode);
+      if (m_current_dark_mode) {
         const int BUF_SIZE = 255;
         char buffer[BUF_SIZE + 1] = {0};
         if (rime_api->config_get_string(&config, "style/color_scheme_dark",
@@ -257,13 +254,13 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
           _UpdateUIStyleColor(&config, m_ui->style(), color_name);
         }
       }
-      m_current_acrylic = UserSettings::Load().acrylic;
-      _LoadPaletteSources(&config);
+      const auto selected = weasel::ModeColorScheme(
+          rime_api, &config, prefs.acrylic, m_current_dark_mode);
+      if (!selected.empty())
+        _UpdateUIStyleColor(&config, m_ui->style(), selected);
       m_base_style = m_ui->style();
     }
     rime_api->config_close(&config);
-  } else {
-    return;
   }
 
   for (auto& pair : m_session_status_map) {
@@ -277,58 +274,7 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
       rime_api->free_status(&status);
     }
   }
-  const auto active = m_session_status_map.find(m_active_session);
-  if (active != m_session_status_map.end()) {
-    m_ui->style() = active->second.style;
-  } else {
-    m_ui->style() = m_base_style;
-    _ApplyModeColorScheme(m_ui->style());
-  }
-  m_ui->Refresh();
-}
-
-void RimeWithWeaselHandler::RefreshUserSettings() {
-  if (m_disabled)
-    return;
-  const auto settings = UserSettings::Load();
-  const bool dark_mode = ResolveAppearanceDarkMode(
-      settings.appearance_theme_mode, IsUserDarkMode() != FALSE);
-  if (settings.acrylic != m_current_acrylic ||
-      dark_mode != (m_current_dark_mode != FALSE))
-    UpdateColorTheme(dark_mode);
-}
-
-void RimeWithWeaselHandler::_LoadPaletteSources(RimeConfig* config) {
-  m_palette_catalog.LoadFiles(rime_api, WeaselSharedDataPath(),
-                              WeaselUserDataPath());
-  // Normal palettes remain the global base; schema-specific choices keep
-  // their original precedence. Acrylic is applied after schema styling.
-  const auto normal =
-      m_palette_catalog.ExplicitSelection(config, m_current_dark_mode ? 3 : 2);
-  if (auto* colors = m_palette_catalog.Config(normal))
-    _UpdateUIStyleColor(colors, m_ui->style(), PaletteId(normal));
-  m_mode_color_scheme =
-      ModeColorScheme(rime_api, config, m_current_acrylic, m_current_dark_mode);
-  m_mode_palette_source = m_current_acrylic
-                              ? m_palette_catalog.ExplicitSelection(
-                                    config, m_current_dark_mode ? 1 : 0)
-                              : std::string();
-  if (!m_mode_palette_source.empty())
-    m_mode_color_scheme = PaletteId(m_mode_palette_source);
-}
-
-void RimeWithWeaselHandler::_ApplyModeColorScheme(UIStyle& style) {
-  if (auto* source = m_palette_catalog.Config(m_mode_palette_source)) {
-    _UpdateUIStyleColor(source, style, PaletteId(m_mode_palette_source));
-    return;
-  }
-  if (m_mode_color_scheme.empty())
-    return;
-  RimeConfig config = {NULL};
-  if (rime_api->config_open("weasel", &config)) {
-    _UpdateUIStyleColor(&config, style, m_mode_color_scheme);
-    rime_api->config_close(&config);
-  }
+  m_ui->style() = get_session_status(m_active_session).style;
 }
 
 BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
@@ -358,7 +304,6 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   _Respond(ipc_id, eat);
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
-  m_last_input_session = ipc_id;
   return (BOOL)handled;
 }
 
@@ -421,7 +366,6 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
     return;
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
-  m_last_input_session = ipc_id;
 }
 
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
@@ -429,6 +373,8 @@ void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   if (m_ui)
     m_ui->Hide();
   m_active_session = 0;
+  if (!m_disabled && RIME_API_AVAILABLE(rime_api, cleanup_stale_sessions))
+    rime_api->cleanup_stale_sessions();
 }
 
 void RimeWithWeaselHandler::UpdateInputPosition(RECT const& rc,
@@ -556,100 +502,6 @@ void RimeWithWeaselHandler::EndMaintenance() {
     _UpdateUI(0);
   }
   m_session_status_map.clear();
-  m_last_input_session = 0;
-}
-
-weasel::QuickSwitchSnapshot RimeWithWeaselHandler::GetQuickSwitches(
-    DWORD requested_session) {
-  weasel::QuickSwitchSnapshot snapshot;
-  const DWORD ipc_id =
-      requested_session ? requested_session : m_last_input_session;
-  if (m_disabled || !ipc_id)
-    return snapshot;
-  const auto session = m_session_status_map.find(ipc_id);
-  if (session == m_session_status_map.end() || !session->second.session_id ||
-      !rime_api->find_session(session->second.session_id))
-    return snapshot;
-  RIME_STRUCT(RimeStatus, status);
-  if (!rime_api->get_status(session->second.session_id, &status))
-    return snapshot;
-  snapshot.session_id = ipc_id;
-  snapshot.schema_id = status.schema_id ? status.schema_id : "";
-  rime_api->free_status(&status);
-  if (snapshot.schema_id.empty())
-    return {};
-  for (const auto& source :
-       weasel::LoadSwitchGroups(rime_api, snapshot.schema_id)) {
-    weasel::QuickSwitchGroup group;
-    group.schema_index = source.index;
-    group.options = source.options;
-    group.label = u8tow(weasel::SwitchDisplayName(
-        source, PRIMARYLANGID(GetThreadUILanguage()) != LANG_CHINESE));
-    const size_t count = weasel::SwitchStateCount(source);
-    for (size_t i = 0; i < count; ++i) {
-      const std::string label =
-          i < source.states.size() && !source.states[i].empty()
-              ? source.states[i]
-              : (source.options.size() > 1 ? source.options[i]
-                                           : (i ? "On" : "Off"));
-      group.states.push_back(u8tow(label));
-    }
-    if (source.options.size() == 1) {
-      group.selected = rime_api->get_option(session->second.session_id,
-                                            source.options.front().c_str())
-                           ? 1
-                           : 0;
-    } else {
-      for (size_t i = 0; i < source.options.size(); ++i) {
-        if (rime_api->get_option(session->second.session_id,
-                                 source.options[i].c_str())) {
-          group.selected = static_cast<int>(i);
-          break;
-        }
-      }
-    }
-    snapshot.groups.push_back(std::move(group));
-  }
-  return snapshot;
-}
-
-bool RimeWithWeaselHandler::SelectQuickSwitch(
-    const weasel::QuickSwitchSnapshot& snapshot,
-    int schema_index,
-    int state) {
-  if (m_disabled || !snapshot.session_id || snapshot.schema_id.empty())
-    return false;
-  const auto session = m_session_status_map.find(snapshot.session_id);
-  if (session == m_session_status_map.end() || !session->second.session_id ||
-      !rime_api->find_session(session->second.session_id))
-    return false;
-  RIME_STRUCT(RimeStatus, status);
-  if (!rime_api->get_status(session->second.session_id, &status))
-    return false;
-  const bool same_schema =
-      status.schema_id && snapshot.schema_id == status.schema_id;
-  rime_api->free_status(&status);
-  if (!same_schema)
-    return false;
-  const auto groups = weasel::LoadSwitchGroups(rime_api, snapshot.schema_id);
-  const auto found = std::find_if(groups.begin(), groups.end(),
-                                  [schema_index](const auto& group) {
-                                    return group.index == schema_index;
-                                  });
-  if (found == groups.end() || state < 0 ||
-      static_cast<size_t>(state) >= weasel::SwitchStateCount(*found))
-    return false;
-  if (found->options.size() == 1) {
-    rime_api->set_option(session->second.session_id,
-                         found->options.front().c_str(), state != 0);
-  } else {
-    for (size_t i = 0; i < found->options.size(); ++i)
-      rime_api->set_option(session->second.session_id,
-                           found->options[i].c_str(),
-                           i == static_cast<size_t>(state));
-  }
-  _UpdateUI(snapshot.session_id);
-  return true;
 }
 
 void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
@@ -726,16 +578,13 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
     const std::string& schema_id) {
   if (!m_ui)
     return;
-  SessionStatus& session_status = get_session_status(ipc_id);
-  session_status.style = m_base_style;
   RimeConfig config;
-  if (!rime_api->schema_open(schema_id.c_str(), &config)) {
-    _ApplyModeColorScheme(session_status.style);
+  if (!rime_api->schema_open(schema_id.c_str(), &config))
     return;
-  }
   _UpdateShowNotifications(&config);
   m_ui->style() = m_base_style;
   _UpdateUIStyle(&config, m_ui, false);
+  SessionStatus& session_status = get_session_status(ipc_id);
   session_status.style = m_ui->style();
   UIStyle& style = session_status.style;
   // load schema color style config
@@ -760,7 +609,6 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
       m_current_dark_mode ? "style/color_scheme_dark" : "style/color_scheme";
   if (rime_api->config_get_string(&config, key, buffer, BUF_SIZE))
     update_color_scheme();
-  _ApplyModeColorScheme(style);
   // load schema icon start
   {
     const auto load_icon = [](RimeConfig& config, const char* key1,
@@ -783,7 +631,6 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
     style.current_zhung_icon =
         load_icon(config, "schema/icon", "schema/zhung_icon");
     style.current_ascii_icon = load_icon(config, "schema/ascii_icon", NULL);
-    style.current_caps_icon = load_icon(config, "schema/caps_icon", NULL);
     style.current_full_icon = load_icon(config, "schema/full_icon", NULL);
     style.current_half_icon = load_icon(config, "schema/half_icon", NULL);
   }
@@ -894,6 +741,9 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
                         falways != m_show_notifications.end())) ||
       m_message_type == "deploy") {
     m_ui->Update(ctx, status);
+    // For icon-only notifications, status/context may be unchanged and Update()
+    // can early-return; force a refresh before showing timeout tip.
+    m_ui->Refresh();
     if (m_show_notifications_time)
       m_ui->ShowWithTimeout(m_show_notifications_time);
     return true;
@@ -1151,65 +1001,12 @@ static Bool _RimeGetColor(RimeConfig* config,
     value = fallback;
     return False;
   }
-  const auto color_str = std::string(color);
-  // adjudge if str is 0x 0X # hex color format, return trimmed hex part
-  // out part is 6 or 8 length hex string without white space
-  const auto parse_color_code = [](const std::string& str, std::string& out) {
-    if (str.empty())
-      return false;
-    size_t start = 0;
-    if (str[0] == '#') {
-      start = 1;
-    } else if (str.size() >= 2 &&
-               (str.compare(0, 2, "0x") == 0 || str.compare(0, 2, "0X") == 0)) {
-      start = 2;
-    } else {
-      return false;
-    }
-    const std::string hex_part = str.substr(start);
-    if (hex_part.empty())
-      return false;
-    if ((start == 1 || start == 2) && hex_part.length() != 3 &&
-        hex_part.length() != 4 && hex_part.length() != 6 &&
-        hex_part.length() != 8) {
-      return false;
-    }
-    for (char c : hex_part) {
-      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-            (c >= 'A' && c <= 'F')))
-        return false;
-    }
-    out = str.substr(start).substr(0, 8);
-#define _2C(c) std::string(2, c)
-    if (out.size() == 3)
-      out = _2C(out[0]) + _2C(out[1]) + _2C(out[2]);
-    else if (out.size() == 4)
-      out = _2C(out[0]) + _2C(out[1]) + _2C(out[2]) + _2C(out[3]);
-#undef _2C
-    return true;
-  };
-  auto hex_color = std::string();
-  if (parse_color_code(color_str, hex_color)) {
-    value = std::stoul(hex_color, 0, 16);
-    if (hex_color.length() == 6)
-      value = (fmt != COLOR_RGBA) ? (value | 0xff000000)
-                                  : (((unsigned int)value << 8) | 0x000000ff);
-  } else {
-    if (!rime_api->config_get_int(config, key.c_str(), &value)) {
-      value = fallback;
-      return False;
-    }
-    if (value <= 0xffffff)
-      value = (fmt != COLOR_RGBA) ? (value | 0xff000000)
-                                  : (((unsigned int)value << 8) | 0x000000ff);
-    else if (value > 0xffffffff)
-      value &= 0xffffffff;
+  unsigned int parsed = 0;
+  if (!ParseColorValue(std::string(color), fmt, &parsed)) {
+    value = fallback;
+    return False;
   }
-  if (fmt == COLOR_ARGB)
-    value = ARGB2ABGR(value);
-  else if (fmt == COLOR_RGBA)
-    value = RGBA2ABGR(value);
-  value &= 0xffffffff;
+  value = static_cast<int>(parsed);
   return True;
 }
 
@@ -1331,9 +1128,17 @@ void RimeWithWeaselHandler::_UpdateShowNotifications(RimeConfig* config,
   }
 }
 
-// update ui's style parameters, ui has been check before referenced
-static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
-  UIStyle& style(ui->style());
+// Load style parameters from `config` into `style`. When `initialize` is true,
+// unset values are replaced with defaults; otherwise existing values are kept.
+// A non-empty `color_scheme` selects that scheme instead of the active one.
+void LoadWeaselUIStyle(RimeConfig* config,
+                       UIStyle& style,
+                       bool initialize,
+                       const std::string& color_scheme) {
+  if (!rime_api)
+    rime_api = rime_get_api();
+  if (!rime_api || !config)
+    return;
   const std::function<void(std::wstring&)> rmspace = [](std::wstring& str) {
     str = std::regex_replace(str, std::wregex(L"\\s*(,|:|^|$)\\s*"), L"$1");
   };
@@ -1403,25 +1208,42 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
                style.paging_on_scroll);
   _RimeGetBool(config, "style/click_to_capture", initialize,
                style.click_to_capture, true, false);
-  _RimeGetBool(config, "style/fullscreen", false, style.layout_type,
-               ((style.layout_type == UIStyle::LAYOUT_HORIZONTAL)
-                    ? UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN
-                    : UIStyle::LAYOUT_VERTICAL_FULLSCREEN),
-               style.layout_type);
-  _RimeGetBool(config, "style/vertical_text", false, style.layout_type,
-               UIStyle::LAYOUT_VERTICAL_TEXT, style.layout_type);
+  bool fullscreen = false;
+  _RimeGetBool(config, "style/fullscreen", false, fullscreen);
+  bool vertical_text = false;
+  _RimeGetBool(config, "style/vertical_text", false, vertical_text);
+  if (vertical_text) {
+    if (fullscreen) {
+      style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN;
+    } else {
+      style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT;
+    }
+  } else {
+    if (fullscreen) {
+      style.layout_type = (style.layout_type == UIStyle::LAYOUT_HORIZONTAL)
+                              ? UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN
+                              : UIStyle::LAYOUT_VERTICAL_FULLSCREEN;
+    }
+  }
   _RimeGetBool(config, "style/vertical_text_left_to_right", false,
                style.vertical_text_left_to_right);
   _RimeGetBool(config, "style/vertical_text_with_wrap", false,
                style.vertical_text_with_wrap);
+  _RimeGetBool(config, "style/vertical_right_to_left", initialize,
+               style.vertical_right_to_left);
   static constexpr Array<bool, 2> _text_orientation = {
       {{"horizontal", false}, {"vertical", true}}};
   bool _text_orientation_bool = false;
   _RimeParseStringOptWithFallback(config, "style/text_orientation",
                                   _text_orientation_bool, _text_orientation,
                                   _text_orientation_bool);
-  if (_text_orientation_bool)
-    style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT;
+  if (_text_orientation_bool) {
+    if (fullscreen) {
+      style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN;
+    } else {
+      style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT;
+    }
+  }
   _RimeGetIntStr(config, "style/label_format", style.label_text_format);
   _RimeGetIntStr(config, "style/mark_text", style.mark_text);
   _RimeGetIntStr(config, "style/layout/baseline", style.baseline, 0, 0, _abs);
@@ -1434,15 +1256,23 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
   _RimeGetIntStr(config, "style/layout/max_height", style.max_height, 0, 0,
                  _abs);
   // layout (alternative to style/horizontal)
-  static constexpr Array<UIStyle::LayoutType, 5> _layoutArr = {
+  static constexpr Array<UIStyle::LayoutType, 6> _layoutArr = {
       {{"vertical", UIStyle::LAYOUT_VERTICAL},
        {"horizontal", UIStyle::LAYOUT_HORIZONTAL},
        {"vertical_text", UIStyle::LAYOUT_VERTICAL_TEXT},
        {"vertical+fullscreen", UIStyle::LAYOUT_VERTICAL_FULLSCREEN},
-       {"horizontal+fullscreen", UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN}}};
+       {"horizontal+fullscreen", UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN},
+       {"vertical_text+fullscreen", UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN}}};
   _RimeParseStringOptWithFallback(config, "style/layout/type",
                                   style.layout_type, _layoutArr,
                                   style.layout_type);
+  // Keep fullscreen vertical-text mode stable even when layout/type is also
+  // set. Otherwise layout/type can override the earlier
+  // fullscreen+vertical_text combination and cause unintended column wrapping
+  // behavior.
+  if (fullscreen && (vertical_text || _text_orientation_bool)) {
+    style.layout_type = UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN;
+  }
   // disable max_width when full screen
   if (style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN ||
       style.layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN) {
@@ -1466,10 +1296,6 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
                  _abs);
   _RimeGetIntStr(config, "style/layout/shadow_radius", style.shadow_radius, 0,
                  0, _abs);
-  // disable shadow for fullscreen layout
-  style.shadow_radius *=
-      (!(style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN ||
-         style.layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN));
   _RimeGetIntStr(config, "style/layout/shadow_offset_x", style.shadow_offset_x);
   _RimeGetIntStr(config, "style/layout/shadow_offset_y", style.shadow_offset_y);
   // round_corner as alias of hilited_corner_radius
@@ -1517,6 +1343,9 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
     if (!style.inline_preedit)
       style.hilite_spacing = max(style.hilite_spacing, style.hilite_padding_y);
   }
+  if (style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN) {
+    style.max_height = 0;
+  }
   // fix padding and margin settings
   int scale = style.margin_x < 0 ? -1 : 1;
   style.margin_x = scale * max(style.hilite_padding_x, abs(style.margin_x));
@@ -1528,15 +1357,24 @@ static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
   // get color scheme
   const int BUF_SIZE = 255;
   char buffer[BUF_SIZE + 1] = {0};
-  if (initialize && rime_api->config_get_string(config, "style/color_scheme",
-                                                buffer, BUF_SIZE))
-    _UpdateUIStyleColor(config, style);
+  if ((initialize && rime_api->config_get_string(config, "style/color_scheme",
+                                                 buffer, BUF_SIZE)) ||
+      !color_scheme.empty())
+    _UpdateUIStyleColor(config, style, color_scheme);
+}
+
+static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {
+  LoadWeaselUIStyle(config, ui->style(), initialize);
 }
 // load color configs to style, by "style/color_scheme" or specific scheme name
 // "color" which is default empty
 static bool _UpdateUIStyleColor(RimeConfig* config,
                                 UIStyle& style,
                                 const std::string& color) {
+  if (!rime_api)
+    rime_api = rime_get_api();
+  if (!rime_api || !config)
+    return false;
   const int BUF_SIZE = 255;
   char buffer[BUF_SIZE + 1] = {0};
   std::string color_mark = "style/color_scheme";

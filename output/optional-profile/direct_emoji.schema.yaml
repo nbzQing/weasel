@@ -1,0 +1,11 @@
+# Rime schema
+schema:
+  schema_id: direct_emoji
+  name: "万象：无声调符号词库"
+  version: "1.0"
+translator:
+  dictionary: direct_emoji
+  prism: direct_emoji
+  enable_user_dict: false
+speller:
+  __include: wanxiang.schema:/speller

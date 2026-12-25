@@ -16,6 +16,11 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
   _UpdateLanguageBar(_status);
 
   bool compositionEnded = false;
+  if (ok && _status.composing) {
+    _pendingUIContext = context;
+    _pendingUIStatus = _status;
+    _hasPendingUI = true;
+  }
   if (ok) {
     compositionEnded = false;
     if (!commit.empty()) {
@@ -25,7 +30,8 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
       // synchronously, so the following state check starts a new TSF
       // composition instead of observing the old one.
       if (!_IsComposing()) {
-        _StartComposition(_pEditSessionContext);
+        _StartComposition(_pEditSessionContext,
+                          _fCUASWorkaroundEnabled && !config.inline_preedit);
       }
       _InsertText(_pEditSessionContext, commit);
       // Keep the candidate UI alive while the replacement composition is
@@ -38,7 +44,8 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
       _committed = FALSE;
     }
     if (_status.composing && (compositionEnded || !_IsComposing())) {
-      _StartComposition(_pEditSessionContext);
+      _StartComposition(_pEditSessionContext,
+                        _fCUASWorkaroundEnabled && !config.inline_preedit);
     } else if (!_status.composing && _IsComposing()) {
       _EndComposition(_pEditSessionContext, true);
     }
@@ -47,8 +54,17 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     }
   }
 
-  // Publish replacement candidates in the same key-down edit session.
-  _UpdateUI(*context, _status);
+  // For a normal update, position the panel before publishing new candidates.
+  // After a commit, the replacement composition's extent session flushes the
+  // pending UI from _SetCompositionPosition().
+  if (ok && _IsComposing() && !compositionEnded)
+    _UpdateCompositionWindow(_pEditSessionContext);
+
+  // Wait for the current composition's real text extent before painting new
+  // candidates. This avoids one frame at the previous caret position.
+  if (!(_status.composing && _IsComposing())) {
+    _UpdateUI(*context, _status);
+  }
 
   return TRUE;
 }

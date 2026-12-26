@@ -120,8 +120,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag=$env:GITHUB_REF_NAME
-          $assets=Get-ChildItem output/archives -File
-          $installer=$assets | Where-Object Extension -eq '.exe'
+          # The checkout also contains an empty .placeholder. Only publish the three build outputs.
+          $installer=@(Get-ChildItem output/archives -File -Filter '*-installer.exe')
+          if ($installer.Count -ne 1) { throw 'Expected exactly one installer' }
+          $assets=Get-Item -LiteralPath $installer[0].FullName,'output/archives/appcast.xml','output/archives/SHA256SUMS.txt' -ErrorAction Stop
+          if ($assets.Count -ne 3 -or ($assets | Where-Object Length -eq 0)) { throw 'Missing or empty release asset' }
           if ($installer.Name -notmatch '^weasel-official-0\.18\.0-custom-(0\.18\.0\.\d+)\.[a-f0-9]+-installer\.exe$' -or $Matches[1] -ne $tag) {
             throw "Version mismatch for $tag"
           }

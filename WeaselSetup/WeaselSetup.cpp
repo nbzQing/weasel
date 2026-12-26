@@ -55,9 +55,13 @@ static std::wstring install_dir() {
   return dir;
 }
 
-static int CustomInstall(bool installing) {
+// Choose runs before the installer touches the previous installation.
+// QuietInstall registers the IME using the saved choices without asking twice.
+enum class SetupMode { Modify, Choose, Install, QuietInstall };
+
+static int CustomInstall(SetupMode mode) {
   std::wstring profile = L"hans";
-  bool silent = false;
+  const bool silent = mode == SetupMode::QuietInstall;
   std::wstring user_dir;
 
   const WCHAR KEY[] = L"Software\\Rime\\Weasel";
@@ -77,37 +81,29 @@ static int CustomInstall(bool installing) {
     ret = RegQueryValueEx(hKey, L"Profile", NULL, &type, (LPBYTE)value, &len);
     if (ret == ERROR_SUCCESS && type == REG_SZ && value[0] != L'\0') {
       profile = value;
-      if (installing)
-        silent = true;
     } else {
       len = sizeof(data);
       ret = RegQueryValueEx(hKey, L"Hant", NULL, &type, (LPBYTE)&data, &len);
       if (ret == ERROR_SUCCESS && type == REG_DWORD) {
         profile = (data != 0) ? L"hant" : L"hans";
-        if (installing)
-          silent = true;
       }
     }
     RegCloseKey(hKey);
   }
-  bool _has_installed = !installing && has_installed();
+  bool _has_installed = mode == SetupMode::Modify && has_installed();
   if (!silent) {
     InstallOptionsDialog dlg;
     dlg.installed = _has_installed;
     dlg.profile = profile;
     dlg.user_dir = user_dir;
-    if (IDOK != dlg.DoModal()) {
-      if (!installing)
-        return 1;  // aborted by user
-    } else {
-      profile = dlg.profile;
-      user_dir = dlg.user_dir;
-      _has_installed = dlg.installed;
-    }
+    if (IDOK != dlg.DoModal())
+      return ERROR_CANCELLED;
+    profile = dlg.profile;
+    user_dir = dlg.user_dir;
+    _has_installed = dlg.installed;
   }
-  if (!_has_installed)
-    if (0 != install(profile, silent))
-      return 1;
+  if (mode != SetupMode::Choose && !_has_installed && install(profile, silent))
+    return 1;
 
   if (user_dir.empty()) {
     // default user dir %APPDATA%\Rime
@@ -266,8 +262,12 @@ static int Run(LPTSTR lpCmdLine) {
   bool singapore = !wcscmp(L"/sg", lpCmdLine);
   if (singapore)
     return install(L"singapore", silent);
-  bool installing = !wcscmp(L"/i", lpCmdLine);
-  return CustomInstall(installing);
+  if (!wcscmp(L"/choose", lpCmdLine))
+    return CustomInstall(SetupMode::Choose);
+  if (!wcscmp(L"/install-quiet", lpCmdLine))
+    return CustomInstall(SetupMode::QuietInstall);
+  return CustomInstall(!wcscmp(L"/i", lpCmdLine) ? SetupMode::Install
+                                                 : SetupMode::Modify);
 }
 
 // https://learn.microsoft.com/zh-cn/windows/win32/api/securitybaseapi/nf-securitybaseapi-checktokenmembership

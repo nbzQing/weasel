@@ -5,7 +5,7 @@ $work = Join-Path $repo 'build/distribution'
 Set-Location -LiteralPath $work
 $short = (git rev-parse --short=7 HEAD).Trim()
 if ($short -notmatch '^[0-9a-f]{7,40}$') { throw 'Missing git revision' }
-$version="official-0.18.0-custom-0.18.0.7.$short"
+$version="official-0.18.0-custom-0.18.0.8.$short"
 $name="weasel-$version-installer.exe"
 $base=Join-Path $work 'original'
 $dest=Join-Path $work 'stage\output'
@@ -24,6 +24,7 @@ if(!(Test-Path "$dest\data\quick5.schema.yaml")){
 }
 $icons=@(Get-ChildItem $repo\resource\status-icons -File -Filter '*.ico')
 $changed=@{
+'WeaselSetup.exe'='WeaselSetup.exe'
 'WeaselSettings.exe'='WeaselSettings.exe'
 'WeaselSettings_1.exe'='Win32\WeaselSettings.exe'
 
@@ -111,7 +112,7 @@ $cleanup | Set-Content "$dest\uninstall-base.nsh" -Encoding utf8BOM
 if($StageOnly){'Base and presets staged';return}
 [IO.File]::WriteAllText("$dest\install.nsi",$nsis,[Text.UTF8Encoding]::new($true))
 if(!$VerifyOnly){
-$nsisArgs=@("/O$work\package.log", "/DWEASEL_VERSION=0.18.0","/DWEASEL_BUILD=7","/DPRODUCT_VERSION=$version","$dest\install.nsi")
+$nsisArgs=@("/O$work\package.log", "/DWEASEL_VERSION=0.18.0","/DWEASEL_BUILD=8","/DPRODUCT_VERSION=$version","$dest\install.nsi")
 $compiler=Start-Process -FilePath 'C:\Program Files (x86)\NSIS\makensis.exe' -ArgumentList $nsisArgs -Wait -PassThru -WindowStyle Hidden
 if($compiler.ExitCode -ne 0){Get-Content package.log -Tail 12; throw "NSIS error"}
 }
@@ -120,6 +121,10 @@ $exe=Join-Path "$dest\archives" $name
 if($LASTEXITCODE -ne 0){throw "archive error"}
 $files=@(Get-ChildItem $base -Recurse -File | Where-Object FullName -NotLike '*\$PLUGINSDIR\*')
 $got=@(Get-ChildItem $verify -Recurse -File | Where-Object FullName -NotLike '*\$PLUGINSDIR\*')
+$picker=Join-Path $verify '$PLUGINSDIR\ChooseOptions.exe'
+if ((Get-FileHash -LiteralPath $picker).Hash -ne (Get-FileHash -LiteralPath "$repo\output\WeaselSetup.exe").Hash) {
+  throw 'The pre-install folder picker does not match the rebuilt setup program'
+}
 foreach($file in $seed){
   $rel=[IO.Path]::GetRelativePath($dest,$file.FullName)
   if((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath "$verify\$rel").Hash){throw "Base hash mismatch $rel"}
@@ -153,15 +158,15 @@ foreach($file in $files){
 foreach($rel in $changed.Keys) {
   if((Get-FileHash -LiteralPath "$repo\output\$($changed[$rel])").Hash -ne (Get-FileHash -LiteralPath "$verify\$rel").Hash){throw "binary mismatch $rel"}
   $pe=[IO.File]::ReadAllBytes("$verify\$rel")
-  if((Get-Item "$verify\$rel").VersionInfo.ProductVersionRaw.ToString() -ne '0.18.0.7'){throw "old binary $rel"}
+  if((Get-Item "$verify\$rel").VersionInfo.ProductVersionRaw.ToString() -ne '0.18.0.8'){throw "old binary $rel"}
   $machine=[BitConverter]::ToUInt16($pe,[BitConverter]::ToInt32($pe,60)+4)
-  $target=if($changed[$rel] -like 'Win32\*' -or $rel -eq 'weasel.dll'){332}else{34404}
+  $target=if($changed[$rel] -like 'Win32\*' -or $rel -in 'weasel.dll','WeaselSetup.exe'){332}else{34404}
   if($machine -ne $target){throw "bad architecture $rel"}
   "$rel machine $($machine.ToString('x'))"
 }
-if((Get-Item $exe).VersionInfo.ProductVersionRaw.ToString() -ne '0.18.0.7'){throw "unexpected installer version"}
+if((Get-Item $exe).VersionInfo.ProductVersionRaw.ToString() -ne '0.18.0.8'){throw "unexpected installer version"}
 $output=Join-Path $repo 'output\archives'
 Copy-Item -LiteralPath $exe -Destination "$output\$name" -Force
 $hash=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
 "$hash  $name" | Set-Content "$output\SHA256SUMS.txt" -Encoding ascii
-& "$repo\tools\New-Appcast.ps1" -Version '0.18.0.7' -InstallerName $name -InstallerSize (Get-Item $exe).Length
+& "$repo\tools\New-Appcast.ps1" -Version '0.18.0.8' -InstallerName $name -InstallerSize (Get-Item $exe).Length

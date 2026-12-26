@@ -19,6 +19,9 @@ $releaseUrl = "https://github.com/nbzQing/weasel/releases/tag/$Version"
 $installerUrl = "https://github.com/nbzQing/weasel/releases/download/$Version/$InstallerName"
 $published = [DateTimeOffset]::UtcNow.ToString('ddd, dd MMM yyyy HH:mm:ss +0000',
   [Globalization.CultureInfo]::InvariantCulture)
+$arguments = if ([version]$Version -ge [version]'0.18.0.8') {
+  ' sparkle:installerArguments="/upgrade"'
+} else { '' }
 $xml = @"
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -31,7 +34,7 @@ $xml = @"
       <title>Weasel Custom $Version</title>
       <sparkle:releaseNotesLink>$releaseUrl</sparkle:releaseNotesLink>
       <pubDate>$published</pubDate>
-      <enclosure url="$installerUrl" sparkle:version="$Version" length="$InstallerSize" type="application/octet-stream" />
+      <enclosure url="$installerUrl" sparkle:version="$Version"$arguments length="$InstallerSize" type="application/octet-stream" />
     </item>
   </channel>
 </rss>

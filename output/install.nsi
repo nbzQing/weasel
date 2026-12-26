@@ -116,7 +116,38 @@ LangString AUTOCHKUPDATE ${LANG_ENGLISH} "Automatically check for updates?"
 ;--------------------------------
 
 Var IsWeaselUpgrade
+Var PreviousRoot
+Var SetupArgument
+Var AskInstallOptions
+
+; An existing installation is not proof that the updater launched us.
+Function SelectInstallMode
+  StrCpy $SetupArgument "/install-quiet"
+  StrCpy $AskInstallOptions 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/T" $R1
+  ${Unless} ${Errors}
+    StrCpy $SetupArgument "/t"
+    Return
+  ${EndUnless}
+  IfSilent done
+  ClearErrors
+  ${GetOptions} $R0 "/upgrade" $R1
+  IfErrors 0 done
+  ClearErrors
+  ${GetOptionsS} $R0 "/s" $R1
+  ${Unless} ${Errors}
+    StrCpy $SetupArgument "/s"
+    Return
+  ${EndUnless}
+  StrCpy $AskInstallOptions 1
+done:
+  ClearErrors
+FunctionEnd
+
 Function .onInit
+  Call SelectInstallMode
   StrCpy $IsWeaselUpgrade "0"
   ; if not version >= 8.1, quit and MessageBox(if not silent)
   ${IfNot} ${AtLeastWin8.1}
@@ -156,15 +187,18 @@ skip:
   StrCmp $R0 "" done
 
   StrCpy $IsWeaselUpgrade "1"
-  StrCpy $0 "Upgrade"
-  IfSilent uninst 0
-  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CONFIRMATION)" IDOK uninst
+  ReadRegStr $PreviousRoot HKLM SOFTWARE\Rime\Weasel "WeaselRoot"
+  IfSilent done
+  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CONFIRMATION)" IDOK done
   Abort
+done:
+FunctionEnd
 
-uninst:
+Function RemoveOldVersion
+  StrCpy $R1 $PreviousRoot
+  StrCmp $R1 "" done
+  IfFileExists "$R1\WeaselServer.exe" 0 done
   ; Backup data directory from previous installation, user files may exist
-  ReadRegStr $R1 HKLM SOFTWARE\Rime\Weasel "WeaselRoot"
-  StrCmp $R1 "" call_uninstaller
   IfFileExists $R1\data\*.* 0 call_uninstaller
   CreateDirectory $TEMP\weasel-backup
   CopyFiles $R1\data\*.* $TEMP\weasel-backup
@@ -210,6 +244,24 @@ Section "Weasel"
 
   SectionIn RO
 
+  ; Ask before stopping the server or changing any installed files.
+  ${If} $AskInstallOptions == 1
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File /oname=ChooseOptions.exe "WeaselSetup.exe"
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\ChooseOptions.exe" /choose' $R3
+    IfErrors options_failed
+    StrCmp $R3 0 options_done
+    StrCmp $R3 1223 0 options_failed
+    SetErrorLevel 1
+    Quit
+    options_failed:
+    Abort
+    options_done:
+  ${EndIf}
+  Call RemoveOldVersion
+
   ; Write the new installation path into the registry
   ; redirect on 64 bit system
   ; HKLM SOFTWARE\WOW6432Node\Rime\Weasel "InstallDir" "$INSTDIR"
@@ -219,7 +271,7 @@ Section "Weasel"
   StrCpy $INSTDIR "${WEASEL_ROOT}"
 
   ; Do not launch the old server again after removing its dependencies.
-  ${If} $0 != "Upgrade"
+  ${If} $PreviousRoot == ""
     IfFileExists "$INSTDIR\WeaselServer.exe" 0 +2
     ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
   ${EndIf}
@@ -313,18 +365,13 @@ program_files:
 
   SetOutPath $INSTDIR
 
-  ; test /T flag for zh_TW locale
-  StrCpy $R2 "/i"
-  ${GetParameters} $R0
   ClearErrors
-  ${GetOptions} $R0 "/S" $R1
-  IfErrors +2 0
-  StrCpy $R2 "/s"
-  ${GetOptions} $R0 "/T" $R1
-  IfErrors +2 0
-  StrCpy $R2 "/t"
-
-  ExecWait '"$INSTDIR\WeaselSetup.exe" $R2'
+  ExecWait '"$INSTDIR\WeaselSetup.exe" $SetupArgument' $R3
+  IfErrors setup_failed
+  StrCmp $R3 0 setup_done
+  setup_failed:
+  Abort
+  setup_done:
 
   ; Write the uninstall keys for Windows
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "$(DISPLAYNAME)"
@@ -346,7 +393,7 @@ program_files:
       ExecWait '"$INSTDIR\WeaselSettings.exe" /install-preserve' $R3
       Goto deploy_check
     ${EndIf}
-    IfSilent deploy_silently
+    StrCmp $AskInstallOptions 0 deploy_silently
     !if /FileExists "optional-profile\wanxiang.custom.yaml"
       InitPluginsDir
       SetOutPath "$PLUGINSDIR\optional-profile"
@@ -375,7 +422,7 @@ program_files:
     deploy_failed:
     Abort
   !else
-    IfSilent stock_silent
+    StrCmp $AskInstallOptions 0 stock_silent
     ExecWait '"$INSTDIR\WeaselDeployer.exe" /install'
     Goto deploy_done
     stock_silent:
@@ -399,9 +446,6 @@ program_files:
   ${EndIf}
   Exec '"$INSTDIR\WeaselServer.exe"'
 
-  ; Prompt reboot
-  StrCmp $0 "Upgrade" 0 +2
-  SetRebootFlag true
 
 SectionEnd
 

@@ -40,8 +40,8 @@ Copy-Item "$work\x86\dist\include\rime_*.h" include -Force
 $env:VERSION_MAJOR='0'
 $env:VERSION_MINOR='18'
 $env:VERSION_PATCH='0'
-$env:VERSION_BUILD='7'
-$env:FILE_VERSION='0.18.0.7'
+$env:VERSION_BUILD='8'
+$env:FILE_VERSION='0.18.0.8'
 $env:PRODUCT_VERSION=$env:FILE_VERSION
 if (!$env:SDKVER){$env:SDKVER='10.0.22621.0'}
 if ($Variant -eq 'msbuild'){
@@ -50,7 +50,7 @@ if ($Variant -eq 'msbuild'){
   foreach($key in 'BOOST_ROOT','PLATFORM_TOOLSET','VERSION_MAJOR','VERSION_MINOR','VERSION_PATCH','FILE_VERSION','PRODUCT_VERSION') {
     $props=$props.Replace(('$'+$key),[Environment]::GetEnvironmentVariable($key))
   }
-  $props.Replace('VERSION_MAJOR=$(VERSION_MAJOR);','VERSION_BUILD=7;VERSION_MAJOR=$(VERSION_MAJOR);') | Set-Content weasel.props -Encoding utf8
+  $props.Replace('VERSION_MAJOR=$(VERSION_MAJOR);','VERSION_BUILD=8;VERSION_MAJOR=$(VERSION_MAJOR);') | Set-Content weasel.props -Encoding utf8
   foreach($platform in 'x64','Win32') {
     & msbuild.exe weasel.sln '/t:WeaselServer;WeaselTSF;WeaselDeployer' /p:Configuration=Release "/p:Platform=$platform" "/p:WindowsTargetPlatformVersion=$env:SDKVER" /m:3
     if ($LASTEXITCODE){throw "MSBuild failed for $platform"}
@@ -62,7 +62,9 @@ if ($Variant -eq 'xmake'){$targets+='WeaselServer','WeaselTSF','WeaselDeployer'}
 foreach($arch in 'x64','x86'){
   & xmake f -P $repo -p windows -a $arch -m release --ccache=n -c "--vs_sdkver=$env:SDKVER" -y
   if($LASTEXITCODE){throw 'xmake configuration failed'}
-  foreach($target in $targets) {
+  $archTargets=$targets
+  if ($arch -eq 'x86') { $archTargets+='WeaselSetup' }
+  foreach($target in $archTargets) {
     & xmake b -P $repo -j 4 $target
     if($LASTEXITCODE){throw "Failed $target for $arch"}
   }

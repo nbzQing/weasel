@@ -5,9 +5,11 @@
 [![下载本版](https://img.shields.io/github/v/release/nbzQing/weasel?label=%E4%B8%8B%E8%BD%BD%E6%9C%AC%E7%89%88)](https://github.com/nbzQing/weasel/releases/latest)
 [![本版构建状态](https://github.com/nbzQing/weasel/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzQing/weasel/actions/workflows/ci.yml)
 
-## 0.18.0.7 安装说明
+## 0.18.0.8 安装说明
 
 本版基于官方小狼毫 0.18.0，集成万象 Base 18.4.2。全新安装默认使用全拼，已有用户升级保留原有方案、自定义设置和用户词库。
+
+手动安装、覆盖安装和卸载后重装都会显示「安装选项」，有历史记录时会预填上次的用户文件夹和输入语言。要继续使用原有方案和词库，请保留原路径。改选文件夹不会自动迁移原目录中的文件。通过程序更新或静默安装时，沿用已有路径。
 
 - 首次安装且用户文件夹为空时，可选择「复制并继续」或「跳过」。复制后每页显示 6 个候选，使用预设配色、字体、布局、应用输入偏好及示例短语。缺少指定字体时由 Windows 回退选字。安装包不附带字体文件。
 - 可选预设增加 4,970 条独立符号和 Emoji 词条。即使关闭万象「表情」，输入 pingguo、duihao、banquan 仍可选 🍎、√、©️。词条位于 `my_dicts/other_emoji.dict.yaml`，脚本位于 `lua/direct_emoji.lua`，无需单独启用辅助方案。

@@ -17,6 +17,27 @@
 
 [构建与安装包验证](tools/BUILD-CUSTOM.md)
 
+### Windows 11 安装时遇到安全拦截
+
+由于本改版尚未取得数字签名证书，部分 Windows 11 电脑在运行安装程序时，可能会出现「智能应用控制已阻止此应用」的提示。
+
+如遇此情况，请先确认安装包来自本项目的 [GitHub Releases](https://github.com/nbzQing/weasel/releases/latest)，并核对 SHA-256 校验值。
+
+> [!WARNING]
+> **请先确认当前系统支持重新开启智能应用控制。** 部分旧版 Windows 11 在关闭该功能后，需要重置电脑或重新安装系统才能恢复。若系统出现此类提示，请勿关闭。
+
+确认可以重新开启后，可按以下步骤操作。
+
+1. 打开 Windows「设置」→「隐私和安全性」→「Windows 安全中心」。
+2. 进入「应用和浏览器控制」→「智能应用控制设置」。
+3. 将「智能应用控制」临时设置为「关闭」。
+4. 运行安装程序，完成安装。
+5. **安装完成后，立即返回上述设置，将「智能应用控制」重新设置为「开」。**
+
+仅在遇到上述拦截时才需要进行此操作，无需关闭 Windows Defender 防病毒保护。
+
+更多信息请参阅 [微软官方智能应用控制常见问题解答](https://support.microsoft.com/zh-cn/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)。
+
 ## 改版特点
 
 ### 输入方案与语法模型

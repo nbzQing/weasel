@@ -5,7 +5,7 @@
 [![下载本版](https://img.shields.io/github/v/release/nbzQing/weasel?label=%E4%B8%8B%E8%BD%BD%E6%9C%AC%E7%89%88)](https://github.com/nbzQing/weasel/releases/latest)
 [![本版构建状态](https://github.com/nbzQing/weasel/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzQing/weasel/actions/workflows/ci.yml)
 
-## 0.18.0.8 安装说明
+## 0.18.0.9 安装说明
 
 本版基于官方小狼毫 0.18.0，集成万象 Base 18.4.2。全新安装默认使用全拼，已有用户升级保留原有方案、自定义设置和用户词库。
 
@@ -15,9 +15,9 @@
 - 可选预设增加 4,970 条独立符号和 Emoji 词条。即使关闭万象「表情」，输入 pingguo、duihao、banquan 仍可选 🍎、√、©️。词条位于 `my_dicts/other_emoji.dict.yaml`，脚本位于 `lua/direct_emoji.lua`，无需单独启用辅助方案。
 - 跳过、静默安装或覆盖升级都不会自动导入这组预设。请勿为导入预设清空用户文件夹。
 
-### 开发版新增功能 · 语法模型安装引导
+### 万象语法模型选装
 
-此功能尚未包含在 0.18.0.8 正式版中。使用正式版的用户可从设置页下载模型。
+语法模型可改善长句输入和上下文预测。模型文件单独下载，不包含在安装包中。
 
 - 手动全新安装到空用户文件夹时，即使跳过预设，也可单独选择「下载并安装」万象简体 LTS 语法模型（约 400 MB）。下载优先使用 CNB，连接失败时尝试 GitHub。校验通过后，模型与方案一起部署一次。静默安装和覆盖升级不会弹出模型下载窗口。
 - 跳过模型仍可使用全拼。以后可在「输入法设定 → 输入方案与语法模型」选中万象拼音，点击「下载语法模型」或「继续下载」，完成后点击「应用」。导航栏的橙色圆点表示当前启用的方案可补装或继续下载模型。
@@ -97,7 +97,7 @@
 
 ## 下载、使用与配置
 
-1. 从[本仓库的 Release 页面](https://github.com/nbzQing/weasel/releases/latest)下载 Windows 安装包。发布页面会同时标明所基于的官方版本与本改版版本；安装包包含 x64 与 x86 程序，语法模型可从设置页单独下载。
+1. 从[本仓库的 Release 页面](https://github.com/nbzQing/weasel/releases/latest)下载 Windows 安装包。发布页面会同时标明所基于的官方版本与本改版版本；安装包包含 x64 与 x86 程序，语法模型可在全新安装时选装，也可稍后从设置页下载。
 2. 初次安装时选择输入语言。新用户首次部署默认启用万象拼音 Base；已有用户的方案选择、用户词典和自定义配置会保留。
 3. 在 Windows 输入法列表中选择小狼毫，右键单击任务栏图标，打开「输入法设定」。设置页里的预览用于检查效果；对候选框、按键及功能默认状态的修改，确认后点击「应用」才写入配置。
 

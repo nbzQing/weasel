@@ -58,10 +58,10 @@ foreach ($case in @('', '/upgrade', '/S', '/T', '/s', '/S /T', '/upgrade /S', '/
   if ($p.ExitCode -ne $expected) {throw "Mode '$case' got $($p.ExitCode) expected $expected"}
   "PASS '$case' mode $expected"
 }
-foreach ($v in '0.18.0.7','0.18.0.8') {
+foreach ($v in '0.18.0.7','0.18.0.8','0.18.0.9') {
   & "$PSScriptRoot\New-Appcast.ps1" -Version $v -InstallerName "weasel-official-0.18.0-custom-$v-installer.exe" -InstallerSize 42 -OutputPath "$dir\$v.xml"
   $feed=[xml](Get-Content "$dir\$v.xml" -Raw)
   $param=$feed.rss.channel.item.enclosure.GetAttribute('installerArguments','http://www.andymatuschak.org/xml-namespaces/sparkle')
-  if ($param -ne $(if($v -eq '0.18.0.8'){'/upgrade'}else{''})){throw "Incorrect update arguments for $v"}
+  if ($param -ne $(if($v -ne '0.18.0.7'){'/upgrade'}else{''})){throw "Incorrect update arguments for $v"}
   "PASS feed $v"
 }

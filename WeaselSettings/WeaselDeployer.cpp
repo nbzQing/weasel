@@ -11,6 +11,7 @@
 #include "WeaselDeployer.h"
 #include "Configurator.h"
 #include "InitialProfileImport.h"
+#include "InitialModelSetup.h"
 #include "SettingsNavigation.h"
 #include "WanxiangModelManager.h"
 #include "WanxiangUpdateManager.h"
@@ -41,17 +42,17 @@ bool ConfirmInitialProfile(HWND owner) {
       L"万象 Base 默认使用全拼。复制后，每页显示 6 个候选，并使用预设的配色、"
       L"字体、布局、应用输入偏好和示例短语。字体需在本机安装。\n\n"
       L"独立符号词库在「表情」关闭时也可使用，例如输入 pingguo 可选 🍎。\n\n"
-      L"选择「跳过」仍会安装万象 Base 全拼。语法模型需另行下载。",
+      L"选择「跳过」仍会安装万象 Base 全拼。接下来可单独选择语法模型。",
       L"萬象 Base 預設使用全拼。複製後，每頁顯示 6 個候選，並使用預設的配色、"
       L"字型、版面、應用程式輸入偏好和範例短語。字型需在本機安裝。\n\n"
       L"獨立符號詞庫在「表情」關閉時也可使用，例如輸入 pingguo 可選 🍎。\n\n"
-      L"選擇「略過」仍會安裝萬象 Base 全拼。語法模型需另行下載。",
+      L"選擇「略過」仍會安裝萬象 Base 全拼。接下來可單獨選擇語法模型。",
       L"Wanxiang Base uses full pinyin. Presets include six candidates per "
       L"page, "
       L"colors, fonts, layout, per-app settings and sample phrases. Fonts are "
       L"not included.\n\nThe extra dictionary works even with Emoji off. "
       L"Type pingguo for 🍎.\n\nSkip to keep standard full pinyin. "
-      L"Download the grammar model separately.");
+      L"You can choose the grammar model next.");
   const auto import =
       LocalText(L"复制并继续", L"複製並繼續", L"Copy and continue");
   const auto skip = LocalText(L"跳过", L"略過", L"Skip");
@@ -271,9 +272,16 @@ static int Run(LPTSTR lpCmdLine,
     // Recheck after the dialog, before Rime can create placeholder YAML files.
     seed_base =
         seed_base && (imported || initial_profile::IsEmptyProfile(user));
+    const bool preview = weasel::IsSettingsPreviewMode();
+    // Only the interactive, fresh Base installation supplies a preset path.
+    // The model choice is independent of whether the presets were accepted.
+    auto model = initial_model::Offer(installer, seed_base,
+                                      !optional_profile.empty(), preview);
     configurator.Initialize(false);
-    return configurator.UpdateWorkspace(!weasel::IsSettingsPreviewMode(),
-                                        seed_base);
+    const int result = configurator.UpdateWorkspace(!preview, seed_base);
+    if (model)
+      initial_model::Finish(installer, *model, result == 0);
+    return result;
   }
 
   if (!wcscmp(L"/model-download-complete", lpCmdLine)) {

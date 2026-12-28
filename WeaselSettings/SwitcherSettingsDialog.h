@@ -162,6 +162,8 @@ class SwitcherSettingsDialog
     std::vector<Scheme> schemes;
     bool check_wanxiang = false;
     bool check_model = false;
+    bool for_initial_model = false;
+    WanxiangUpdateManager::ModelRelease model;
     WanxiangUpdateManager::Result result;
     std::atomic<bool> done{false};
   };

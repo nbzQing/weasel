@@ -18,6 +18,7 @@ namespace settings_navigation {
 enum class Page { Input, Appearance, Layout, Fonts, Keys, StatusIcons };
 inline constexpr size_t kPageCount = 6;
 inline thread_local std::array<bool, kPageCount> unapplied_pages{};
+inline thread_local bool missing_model_hint = false;
 inline thread_local bool candidate_group_expanded = false;
 inline thread_local unsigned hosted_page_creation_depth = 0;
 inline constexpr WORD kInput = 30001;
@@ -228,6 +229,16 @@ inline void SetUnappliedChanges(HWND dialog, Page page, bool unapplied) {
     if (HWND item = ::GetDlgItem(dialog, id))
       ::InvalidateRect(item, nullptr, FALSE);
   }
+  NotifyHostStateChanged(dialog);
+}
+
+// An optional model is not a pending edit. Never enable Apply for this hint.
+inline void SetMissingModelHint(HWND dialog, bool missing) {
+  if (missing_model_hint == missing)
+    return;
+  missing_model_hint = missing;
+  if (HWND item = ::GetDlgItem(dialog, kInput))
+    ::InvalidateRect(item, nullptr, FALSE);
   NotifyHostStateChanged(dialog);
 }
 
@@ -993,7 +1004,9 @@ inline LRESULT CALLBACK NavProc(HWND window,
                             HasUnappliedChanges(Page::Layout)
                       : ::GetDlgCtrlID(window) <= kStatusIcons &&
                             HasUnappliedChanges(state->page));
-    if (unapplied) {
+    const bool show_dot =
+        unapplied || (missing_model_hint && ::GetDlgCtrlID(window) == kInput);
+    if (show_dot) {
       const int dpi = WindowDpi(window);
       const int dot_size = (std::max)(5, ::MulDiv(6, dpi, 96));
       const int right_inset = state->group
@@ -1002,7 +1015,8 @@ inline LRESULT CALLBACK NavProc(HWND window,
       const int center_y = (bounds.top + bounds.bottom) / 2;
       RECT dot{bounds.right - right_inset - dot_size, center_y - dot_size / 2,
                bounds.right - right_inset, center_y - dot_size / 2 + dot_size};
-      HBRUSH dot_brush = ::CreateSolidBrush(accent);
+      HBRUSH dot_brush =
+          ::CreateSolidBrush(unapplied ? accent : RGB(222, 144, 32));
       HPEN dot_pen = ::CreatePen(PS_NULL, 0, accent);
       const HGDIOBJ old_dot_brush = ::SelectObject(dc, dot_brush);
       const HGDIOBJ old_dot_pen = ::SelectObject(dc, dot_pen);
@@ -1022,7 +1036,7 @@ inline LRESULT CALLBACK NavProc(HWND window,
         dc, state->link ? accent : settings_theme::GetColor(COLOR_BTNTEXT));
     if (!state->link)
       bounds.left += state->child ? 31 : 18;
-    if (unapplied)
+    if (show_dot)
       bounds.right -= (std::max)(22, ::MulDiv(24, WindowDpi(window), 96));
     if (state->group)
       bounds.right -= (std::max)(16, ::MulDiv(18, WindowDpi(window), 96));

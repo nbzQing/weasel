@@ -181,9 +181,30 @@ int main(int argc, char** argv) {
     wrong_path.replace(name, expected_name.size(), "untrusted-model-file.gram");
     Require(!WanxiangUpdateManager::ParseModelRelease(wrong_path, &release),
             "unexpected model path was accepted");
+    const auto github_model = [](std::string tag, std::string digest) {
+      return R"({"tag_name":")" + tag +
+             R"(","assets":[{"name":"wanxiang-lts-zh-hans.dlm","size":12},)"
+             R"({"name":"wanxiang-lts-zh-hans.gram","size":383997996,)"
+             R"("digest":"sha256:)" +
+             digest + R"("}]})";
+    };
+    const std::string sha(64, 'b');
+    Require(WanxiangUpdateManager::ParseGithubModelRelease(
+                github_model("LTS", sha), &release) &&
+                release.from_github && release.size == 383997996 &&
+                release.sha256 == std::wstring(64, L'b'),
+            "GitHub model not identified");
+    Require(!WanxiangUpdateManager::ParseGithubModelRelease(
+                github_model("latest", sha), &release) &&
+                !WanxiangUpdateManager::ParseGithubModelRelease(
+                    github_model("LTS", "invalid"), &release),
+            "wrong tag or invalid GitHub checksum accepted");
     if (argc > 1 && std::string(argv[1]) == "--network") {
       const auto result = WanxiangUpdateManager::CheckNow();
       Require(result.success, "live release check failed");
+      Require(
+          result.latest_model_size && result.latest_model_sha256.size() == 64,
+          "live model metadata was incomplete");
       Require(result.latest_scheme_from_cnb,
               "live release check did not prefer CNB");
       Require(!result.latest_scheme_url.empty() &&

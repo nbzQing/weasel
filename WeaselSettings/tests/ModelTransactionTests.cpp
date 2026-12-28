@@ -1,4 +1,5 @@
 #include "WanxiangModelManager.h"
+#include "InitialModelSetup.h"
 
 #include <fstream>
 #include <iostream>
@@ -41,6 +42,29 @@ int wmain(int argc, wchar_t** argv) {
     constexpr wchar_t previous_sha256[] =
         L"6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1";
     std::wstring error;
+
+    Require(initial_model::ShouldOffer(true, true, false, true),
+            "missing model was not offered on a fresh install");
+    Require(!initial_model::ShouldOffer(false, true, false, true) &&
+                !initial_model::ShouldOffer(true, false, false, true) &&
+                !initial_model::ShouldOffer(true, true, true, true) &&
+                !initial_model::ShouldOffer(true, true, false, false),
+            "upgrade, silent, preview or existing model triggered a prompt");
+    {
+      WanxiangModelManager manager;
+      manager.job_path_ = staging;
+      Write(staging, 'Z');
+      Require(manager.CompleteAndInstall(&error, {}, nullptr, true),
+              "fresh optional model failed");
+      Require(manager.Rollback(&error) && !std::filesystem::exists(model) &&
+                  std::filesystem::exists(staging),
+              "failed deployment lost the cache or left the model installed");
+      Write(model, 'A');
+      Require(!manager.CompleteAndInstall(&error, {}, nullptr, true) &&
+                  FirstByte(model) == 'A',
+              "installer replaced a model added during download");
+      std::filesystem::remove(model);
+    }
 
     // Exercise the production install/commit implementation with a small,
     // pinned fixture; only artifact constants and external IPC are substituted.

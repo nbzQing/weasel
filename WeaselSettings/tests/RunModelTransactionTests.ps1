@@ -24,6 +24,7 @@ $cpp = $cpp.Replace('Software\\Rime\\Weasel\\PackageUpdates', $registryLiteral)
 $cpp = $cpp.Replace('Weasel Wanxiang LTS Grammar Model',
     ('Weasel grammar model tests ' + [guid]::NewGuid()))
 Write-TestFile 'WanxiangModelManager.cpp' $cpp
+Copy-Item -LiteralPath (Join-Path $source 'InitialModelSetup.h') -Destination $build
 $header = [IO.File]::ReadAllText((Join-Path $source 'WanxiangModelManager.h'))
 $header = $header.Replace('420343852', '4096')
 $header = $header.Replace('9f80530f470033cfb6d4b44bb861b540f64100426f92dd0f87140883632a3d93', $digest)

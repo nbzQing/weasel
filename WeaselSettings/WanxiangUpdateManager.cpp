@@ -939,83 +939,51 @@ bool WanxiangUpdateManager::ParseModelRelease(const std::string& page,
         static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
   model->sha256.assign(digest.begin(), digest.end());
   model->size = size;
+  model->from_github = false;
   return true;
+}
+
+bool WanxiangUpdateManager::ParseGithubModelRelease(const std::string& json,
+                                                    ModelRelease* model) {
+  std::string tag, assets;
+  if (!model || !ExtractJsonString(json, "tag_name", &tag) || tag != "LTS" ||
+      !ExtractJsonArray(json, "assets", &assets))
+    return false;
+  for (const auto& asset : SplitJsonArrayObjects(assets)) {
+    std::string name, digest;
+    unsigned long long size = 0;
+    if (!ExtractJsonString(asset, "name", &name) ||
+        name != "wanxiang-lts-zh-hans.gram" ||
+        !ExtractJsonString(asset, "digest", &digest) ||
+        digest.compare(0, 7, "sha256:") != 0 || !IsSha256(digest.substr(7)) ||
+        !ExtractJsonUnsigned(asset, "size", &size) || !size)
+      continue;
+    model->sha256.assign(digest.begin() + 7, digest.end());
+    model->size = size;
+    model->from_github = true;
+    return true;
+  }
+  return false;
 }
 
 bool WanxiangUpdateManager::QueryLatestModel(ModelRelease* model,
                                              std::wstring* error) {
-#ifdef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
-  constexpr DWORD kProxyMode = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-#else
-  constexpr DWORD kProxyMode = WINHTTP_ACCESS_TYPE_DEFAULT_PROXY;
-#endif
-  InternetHandle session(WinHttpOpen(L"WeaselDeployer/ModelUpdateCheck",
-                                     kProxyMode, WINHTTP_NO_PROXY_NAME,
-                                     WINHTTP_NO_PROXY_BYPASS, 0));
-  if (!session) {
-    *error = L"WinHTTP initialization failed.";
-    return false;
-  }
-  WinHttpSetTimeouts(session, 5000, 5000, 5000, 10000);
-
-  InternetHandle connection(
-      WinHttpConnect(session, kReleaseHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
-  if (!connection) {
-    *error = L"Unable to connect to the model update source.";
-    return false;
-  }
-  InternetHandle request(WinHttpOpenRequest(
-      connection, L"GET", kModelReleasePath, nullptr, WINHTTP_NO_REFERER,
-      WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-  if (!request ||
-      !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-      !WinHttpReceiveResponse(request, nullptr)) {
-    *error = L"The model update source did not respond.";
-    return false;
-  }
-  DWORD status = 0;
-  DWORD status_size = sizeof(status);
-  if (!WinHttpQueryHeaders(
-          request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-          WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
-          WINHTTP_NO_HEADER_INDEX) ||
-      status != 200) {
-    *error = L"The model update source returned an unexpected response.";
-    return false;
-  }
-
-  std::string page;
-  while (true) {
-    DWORD available = 0;
-    if (!WinHttpQueryDataAvailable(request, &available)) {
-      *error = L"Unable to read the model update response.";
-      return false;
-    }
-    if (!available)
-      break;
-    if (page.size() + available > kMaximumModelReleasePage) {
-      *error = L"The model update response was unexpectedly large.";
-      return false;
-    }
-    const auto offset = page.size();
-    page.resize(offset + available);
-    DWORD received = 0;
-    if (!WinHttpReadData(request, page.data() + offset, available, &received)) {
-      *error = L"Unable to read the model update response.";
-      return false;
-    }
-    if (!received) {
-      *error = L"The model update response ended unexpectedly.";
-      return false;
-    }
-    page.resize(offset + received);
-  }
-  if (!ParseModelRelease(page, model)) {
-    *error = L"The model release metadata was not recognized.";
-    return false;
-  }
-  return true;
+  std::string body;
+  if (ReadHttpsBody(kReleaseHost, kModelReleasePath, L"text/html",
+                    kMaximumModelReleasePage, &body, error) &&
+      ParseModelRelease(body, model))
+    return true;
+  body.clear();
+  error->clear();
+  if (ReadHttpsBody(kGithubApiHost,
+                    L"/repos/amzxyz/rime-wanxiang-data/releases/tags/LTS",
+                    L"application/vnd.github+json", kMaximumModelReleasePage,
+                    &body, error) &&
+      ParseGithubModelRelease(body, model))
+    return true;
+  if (error->empty())
+    *error = L"Unable to verify model metadata from CNB or GitHub.";
+  return false;
 }
 
 bool WanxiangUpdateManager::QueryLatestScheme(SchemeRelease* release,

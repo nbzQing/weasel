@@ -1111,10 +1111,9 @@ class PackageUpdateDialog : public CDialogImpl<PackageUpdateDialog> {
     if (result_.model_update_available) {
       wchar_t size[128] = {};
       swprintf_s(size,
-                 Localize(L"万象简体 LTS 语法模型 · %.1f MB · CNB",
-                          L"萬象簡體 LTS 語法模型 · %.1f MB · CNB",
-                          L"Wanxiang Simplified LTS grammar model · %.1f MB · "
-                          L"CNB")
+                 Localize(L"万象简体 LTS 语法模型 · %.1f MB",
+                          L"萬象簡體 LTS 語法模型 · %.1f MB",
+                          L"Wanxiang Simplified LTS grammar model · %.1f MB")
                      .c_str(),
                  result_.latest_model_size / 1000000.0);
       ::SetWindowTextW(model, size);
@@ -1602,6 +1601,7 @@ void SwitcherSettingsDialog::RebuildList() {
   } else {
     selected_schema_ = static_cast<size_t>(-1);
     selected_schema_uses_model_ = false;
+    settings_navigation::SetMissingModelHint(m_hWnd, false);
     ::SetDlgItemTextW(m_hWnd, IDC_SCHEMA_DETAIL_NAME, L"");
     ::SetDlgItemTextW(m_hWnd, IDC_SCHEMA_DETAIL_VERSION, L"");
     ::SetDlgItemTextW(m_hWnd, IDC_SCHEMA_DESCRIPTION, L"");
@@ -1772,6 +1772,8 @@ void SwitcherSettingsDialog::ShowDetails(size_t index) {
   ::ShowWindow(GetDlgItem(IDC_INPUT_MODE), lite ? SW_SHOW : SW_HIDE);
   if (lite)
     AdjustInputModeWidth();
+  if (!selected_schema_uses_model_)
+    settings_navigation::SetMissingModelHint(m_hWnd, false);
   ShowModelControls(selected_schema_uses_model_);
   UpdateModelUi();
   CRect details_rect;
@@ -1989,6 +1991,10 @@ void SwitcherSettingsDialog::UpdateModelUi(
   const auto progress = snapshot ? *snapshot : model_manager_.GetProgress();
   using State = WanxiangModelManager::State;
   const auto state = progress.state;
+  settings_navigation::SetMissingModelHint(
+      m_hWnd, selected_schema_ < schemas_.size() &&
+                  schemas_[selected_schema_].initial_enabled &&
+                  (state == State::NotInstalled || state == State::Paused));
   // Only update changed text; avoid flashing default and actual state messages.
   const auto set_text = [&](int id, const std::wstring& text) {
     HWND control = GetDlgItem(id);
@@ -2008,10 +2014,10 @@ void SwitcherSettingsDialog::UpdateModelUi(
           : 0;
   wchar_t model_summary[192] = {};
   swprintf_s(model_summary,
-             LocalText(L"提升长句和上下文预测 · %.1f MB · CNB 国内下载源",
-                       L"提升長句和上下文預測 · %.1f MB · CNB 國內下載來源",
+             LocalText(L"提升长句和上下文预测 · %.1f MB · CNB / GitHub",
+                       L"提升長句和上下文預測 · %.1f MB · CNB / GitHub",
                        L"Improves long phrases and context prediction · "
-                       L"%.1f MB · CNB mirror")
+                       L"%.1f MB · CNB / GitHub")
                  .c_str(),
              (installed_size ? installed_size : target_size) / 1000000.0);
   set_text(IDC_MODEL_DESCRIPTION, model_summary);
@@ -2225,6 +2231,10 @@ void SwitcherSettingsDialog::UpdateModelUi(
           installed.wYear, installed.wMonth, installed.wDay);
       note = date;
     }
+  }
+  if (state == State::NotInstalled && update_check_) {
+    primary = LocalText(L"正在检查…", L"正在檢查…", L"Checking…");
+    enabled = false;
   }
   set_text(IDC_MODEL_NOTE, note);
   std::wstring download_status = download_phase;
@@ -3036,6 +3046,10 @@ LRESULT SwitcherSettingsDialog::OnTimer(UINT, WPARAM timer, LPARAM, BOOL&) {
   FinishSchemeUpdate();
   FinishUpdateCheck();
   const auto progress = model_manager_.GetProgress();
+  if (model_manager_.TryGithubFallback(progress)) {
+    UpdateModelUi();
+    return 0;
+  }
   if (!model_operation_failed_ &&
       pending_model_action_ == PendingModelAction::None &&
       progress.state == WanxiangModelManager::State::Transferred) {
@@ -3157,6 +3171,29 @@ void SwitcherSettingsDialog::FinishUpdateCheck() {
     return;
   const auto check = std::move(update_check_);
   const auto& result = check->result;
+  if (check->for_initial_model) {
+    const auto& target = check->model;
+    std::wstring error = result.error;
+    if (model_manager_.GetProgress().state ==
+        WanxiangModelManager::State::NotInstalled) {
+      if (result.success &&
+          model_manager_.ConfigureTarget(target.sha256, target.size)) {
+        WanxiangUpdateManager::SaveLastModel(target);
+        latest_model_sha256_ = target.sha256;
+        latest_model_size_ = target.size;
+        model_manager_.Start(&error, target.from_github);
+      }
+      if (!error.empty())
+        ::MessageBoxW(m_hWnd, error.c_str(),
+                      LocalText(L"无法开始下载", L"無法開始下載",
+                                L"Unable to start download")
+                          .c_str(),
+                      MB_OK | MB_ICONERROR);
+    }
+    UpdateModelUi();
+    UpdateCheckButton();
+    return;
+  }
   scheme_update_available_ = result.scheme_update_available;
   model_update_available_ = result.model_update_available;
   latest_release_tag_ = result.latest_tag;
@@ -3722,6 +3759,22 @@ LRESULT SwitcherSettingsDialog::OnModelPrimary(WORD, WORD, HWND, BOOL&) {
   const auto state = model_manager_.GetProgress().state;
   if (state == WanxiangModelManager::State::Transferred) {
     FinishModelDownload();
+    return 0;
+  }
+  // The bundled checksum can predate the current model. Only a new download
+  // needs a lookup. Resume an interrupted one against its original digest.
+  if (state == WanxiangModelManager::State::NotInstalled) {
+    if (update_check_)
+      return 0;
+    update_check_ = std::make_shared<UpdateCheck>();
+    update_check_->for_initial_model = true;
+    std::thread([check = update_check_]() {
+      check->result.success = WanxiangUpdateManager::QueryLatestModel(
+          &check->model, &check->result.error);
+      check->done.store(true);
+    }).detach();
+    UpdateModelUi();
+    UpdateCheckButton();
     return 0;
   }
   const bool success = state == WanxiangModelManager::State::Downloading

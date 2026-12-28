@@ -438,11 +438,14 @@ bool WanxiangModelManager::AttachExistingJob() {
           const HRESULT local_result = file->GetLocalName(&local);
           const bool valid =
               SUCCEEDED(remote_result) && SUCCEEDED(local_result) && remote &&
-              local && !wcscmp(remote, WanxiangModelManager::kDownloadUrl) &&
+              local &&
+              (!wcscmp(remote, kDownloadUrl) || !wcscmp(remote, kGithubUrl)) &&
               std::filesystem::path(local).filename() ==
                   L"wanxiang-lts-zh-hans.gram.part";
-          if (valid)
+          if (valid) {
             job_path_ = local;
+            using_github_ = !wcscmp(remote, kGithubUrl);
+          }
           ::CoTaskMemFree(remote);
           ::CoTaskMemFree(local);
           if (!valid)
@@ -657,7 +660,33 @@ WanxiangModelManager::Progress WanxiangModelManager::GetProgress() {
   return result;
 }
 
-bool WanxiangModelManager::Start(std::wstring* error) {
+// Keep the same BITS job and target digest when changing mirrors. Never
+// retry a local disk/permission failure against a network mirror.
+bool WanxiangModelManager::TryGithubFallback(const Progress& progress) {
+  if (!job_ || using_github_ || attempted_fallback_ ||
+      (progress.state != State::WaitingRetry &&
+       progress.state != State::Error) ||
+      (progress.error_context != BG_ERROR_CONTEXT_REMOTE_FILE &&
+       progress.error_context != BG_ERROR_CONTEXT_GENERAL_TRANSPORT))
+    return false;
+
+  attempted_fallback_ = true;
+  CComPtr<IEnumBackgroundCopyFiles> files;
+  CComPtr<IBackgroundCopyFile> file;
+  ULONG count = 0;
+  if (FAILED(job_->EnumFiles(&files)) ||
+      files->Next(1, &file, &count) != S_OK || count != 1)
+    return false;
+  CComQIPtr<IBackgroundCopyFile2> remote(file);
+  if (!remote || FAILED(job_->Suspend()))
+    return false;
+  using_github_ = SUCCEEDED(remote->SetRemoteName(kGithubUrl));
+  const HRESULT resumed = job_->Resume();
+  return using_github_ && SUCCEEDED(resumed);
+}
+
+bool WanxiangModelManager::Start(std::wstring* error, bool prefer_github) {
+  attempted_fallback_ = false;
   if (job_) {
     const auto progress = GetProgress();
     if (progress.state == State::RestartRequired) {
@@ -749,8 +778,10 @@ bool WanxiangModelManager::Start(std::wstring* error) {
     result = job_->SetMinimumRetryDelay(60);
   if (SUCCEEDED(result))
     result = job_->SetNoProgressTimeout(7 * 24 * 60 * 60);
+  using_github_ = prefer_github;
   if (SUCCEEDED(result))
-    result = job_->AddFile(kDownloadUrl, StagingPath().c_str());
+    result = job_->AddFile(using_github_ ? kGithubUrl : kDownloadUrl,
+                           StagingPath().c_str());
   wchar_t executable[MAX_PATH] = {};
   if (SUCCEEDED(result)) {
     const DWORD length =
@@ -813,7 +844,7 @@ bool WanxiangModelManager::VerifyStagedFile(std::wstring* error) const {
   if (digest != target_sha256_) {
     if (error)
       *error =
-          L"Downloaded grammar model checksum does not match the verified CNB "
+          L"Downloaded grammar model checksum does not match the verified "
           L"file.";
     return false;
   }
@@ -859,7 +890,8 @@ bool WanxiangModelManager::CompleteDownload(std::wstring* error) {
 
 bool WanxiangModelManager::CompleteAndInstall(std::wstring* error,
                                               const std::string& approved_model,
-                                              std::string* unrecognized_model) {
+                                              std::string* unrecognized_model,
+                                              bool only_if_missing) {
   if (unrecognized_model)
     unrecognized_model->clear();
   if (!CompleteDownload(error))
@@ -906,6 +938,11 @@ bool WanxiangModelManager::CompleteAndInstall(std::wstring* error,
   }
   std::string existing_sha256;
   bool preserve_backup = false;
+  if (has_model && only_if_missing) {
+    if (error)
+      *error = L"用户文件夹中已有语法模型，已保留原文件。";
+    return false;
+  }
   if (has_model) {
     const auto size = std::filesystem::file_size(ModelPath(), file_error);
     if (file_error || !Sha256File(ModelPath(), &existing_sha256)) {
